@@ -55,9 +55,15 @@ payments and keeps no receipts. Every change is an append-only event with who re
 
 ## Owner leads
 
-When confirming who is responsible, StraySafe looks in its own records: residents and recorded households whose name or Block/Lot
-matches the complainant's suggestion; registered pets of the same kind whose colour (and size) fits the description, owners on the
-same street first; earlier complaints at the same place and who was confirmed then. The complainant, the leads ruled out on this
+When confirming who is responsible, StraySafe looks in its own records (no AI):
+- **People:** residents and recorded households whose name or Block/Lot matches the complainant's suggestion. A name match needs two
+  words, or one word with the same Block/Lot; one shared word alone (a common surname) is a "partial name", at most 5. Names with ñ and
+  short addresses ("B3 L5") are read.
+- **Registered pets (since 2026-11-26):** only pets related to the report, by the same rules as Possible Pet Owners
+  (`utils/owner_matching.py`): same kind, a colour link (Filipino colour words included; a colour that is not the animal's, such as a
+  car or a collar, is ignored) or a specific breed, and no conflict. When the report has no colour or breed, the complainant's words
+  about the owner's animal are used. Owners on the same street first, then the matching group and the distance from the pin.
+- **Earlier complaints** at the same place, and who was confirmed then. The complainant, the leads ruled out on this
 complaint ("Not this one", with an optional reason) and, when correcting, the current person are left out. "Not identified yet" saves
 what was checked. Leads are never proof.
 

@@ -103,11 +103,13 @@ case_policy.save_settings(db, 1, settings, leader.user_id)
 db.commit()
 
 BASE = datetime.now().replace(microsecond=0) - timedelta(days=30)
+# A resident's report needs a photo or video (routes/reports.py); a stored Cloudinary address is enough here, nothing is uploaded
+PHOTO = ["https://res.cloudinary.com/demo/image/upload/complaint-test.jpg"]
 
 
 def file(by, seen, lat=14.8008, lng=121.0036, category=NUISANCE, **extra):
     body = {"latitude": lat, "longitude": lng, "landmark": "Narra St., outside Block 3 Lot 10", "subdivision_id": 1, "category_id": category,
-            "animal_type": "Dog", "description": f"A small white dog left its waste on the sidewalk again ({seen:%d %b, %H:%M}).", "seen_at": seen.isoformat(), **extra}
+            "animal_type": "Dog", "description": f"A small white dog left its waste on the sidewalk again ({seen:%d %b, %H:%M}).", "seen_at": seen.isoformat(), "media_urls": PHOTO, **extra}
     r = client.post("/reports/", json=body, headers=H(by))
     assert r.status_code == 200, r.text
     return r.json()["report_id"]
@@ -153,7 +155,8 @@ check("an animal complaint keeps when it was seen and the suggestion of the owne
 found = file(joel, BASE, category=FOUND, suspected_owner_name="Someone")
 check("the suggestion is dropped on any other kind of report", db.get(Report, found).suspected_owner_name is None)
 r = client.post("/reports/", json={"latitude": 14.8008, "longitude": 121.0036, "subdivision_id": 1, "category_id": NUISANCE, "animal_type": "Dog",
-                                   "description": "Barking all night long here.", "seen_at": (datetime.now() + timedelta(days=2)).isoformat()}, headers=H(liza))
+                                   "description": "Barking all night long here.", "seen_at": (datetime.now() + timedelta(days=2)).isoformat(),
+                                   "media_urls": PHOTO}, headers=H(liza))
 check("a seen time in the future is refused", r.status_code == 400, r.text)
 mine = client.get(f"/reports/{c1}", headers=H(liza)).json()
 check("the reporter reads their own suggestion", mine.get("suspected_owner_name") == "Mr. Dizon" and mine.get("complaint_verified") is False)

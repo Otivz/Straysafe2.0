@@ -75,8 +75,11 @@ def rgb_to_color_name(rgb: Tuple[int, int, int]) -> str:
     return "Mixed Color"
 
 
+WARM_SHADES = ("Brown", "Tan", "Orange", "Golden")
+
+
 def extract_dominant_colors(image_data: bytes, bbox: Optional[List[float]] = None, max_colors: int = 3,
-                            min_share: float = 0.0, drop_shading_gray: bool = False) -> str:
+                            min_share: float = 0.0, drop_shading_gray: bool = False, group_shades: bool = False) -> str:
     """
     Extract dominant animal coat colors from an image, focusing on the animal's coat.
 
@@ -87,6 +90,8 @@ def extract_dominant_colors(image_data: bytes, bbox: Optional[List[float]] = Non
         min_share: a colour must cover at least this share of the coat pixels to be named (0 = any, as before)
         drop_shading_gray: drop "Gray" when Black and White are also present and gray is not a large part of the coat:
             on a black-and-white animal, mid-gray pixels are usually shadow or the edge between the two colours, not gray fur
+        group_shades: read dark, low-saturation "Gray" pixels as Black (black fur in light), and count Brown, Tan, Orange and
+            Golden as one coat colour named after its largest shade, so a brown coat is not split into small parts
         The defaults keep the earlier behaviour. The report form's photo check uses the stricter options when the AI is unavailable.
     
     Returns:
@@ -128,9 +133,16 @@ def extract_dominant_colors(image_data: bytes, bbox: Optional[List[float]] = Non
             if isinstance(rgb, tuple) and len(rgb) >= 3:
                 rgb_tuple = (rgb[0], rgb[1], rgb[2])
                 color_name = rgb_to_color_name(rgb_tuple)
+                if group_shades and color_name == "Gray" and max(rgb_tuple) / 255.0 < 0.40:
+                    color_name = "Black"
                 if color_name not in ["Unknown", "Mixed Color", "Background"]:
                     color_counts[color_name] = color_counts.get(color_name, 0) + count
-        
+
+        if group_shades:
+            warm = {n: color_counts.pop(n) for n in WARM_SHADES if n in color_counts}
+            if warm:
+                color_counts[max(warm, key=warm.get)] = sum(warm.values())
+
         if not color_counts:
             # Fallback if all were flagged as background
             for count, rgb in colors:

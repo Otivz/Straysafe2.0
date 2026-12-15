@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
-  ChevronDown,
   Download,
   ExternalLink,
   Eye,
@@ -23,6 +21,7 @@ import {
 } from 'lucide-react';
 import { adminPath } from '../../config';
 import { Badge } from '../../components/Badge';
+import { ComparisonLines, type CompareLine } from '../../components/ComparisonLines';
 import { Button, LinkButton } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { Field, Input, Select, Textarea } from '../../components/form';
@@ -41,6 +40,7 @@ import {
   type ApiOwnerEvent,
   type ApiOwnerRequest,
   type ApiOwnerStatus,
+  type ApiOwnerContact,
   type ApiPossibleOwner,
   type ApiPossibleOwners,
 } from '../../live/api';
@@ -51,15 +51,7 @@ import { errorMessage } from '../../../preview/lib/errors';
 import { fmtDateTime, fromLocalInput, plural, toLocalInput } from '../../../preview/lib/format';
 
 const PAGE_SIZE = 5;
-const HIGH_CONFIDENCE_THRESHOLD = 70;
 const MAX_MESSAGE = 2000;
-
-function isHighConfidenceCandidate(o: ApiPossibleOwner): boolean {
-  if (o.status !== 'identified') return true;
-  const score = o.matching?.score;
-  if (score === null || score === undefined) return true;
-  return score >= HIGH_CONFIDENCE_THRESHOLD;
-}
 const STATUS_TONE: Record<ApiOwnerStatus, Tone> = {
   identified: 'neutral',
   awaiting: 'amber',
@@ -70,21 +62,34 @@ const STATUS_TONE: Record<ApiOwnerStatus, Tone> = {
   unable_to_contact: 'ink',
 };
 /**
- * The overall number is a ranking aid, not a probability (it blends look-alike attributes and adds bonuses for a Lost status or a QR
- * tag message), so the cards show words; the exact number appears only in View details, labelled "for ranking only".
+ * The overall number is a ranking aid, not a probability (it blends breed, colour, description and location from the records, no AI,
+ * and adds bonuses for a Lost status or a QR tag message), so the cards show words; the exact number appears only in View details.
  */
-type MatchLike = { score: number | null; classification?: string | null; classification_label?: string | null };
+type MatchLike = { score: number | null; classification?: string | null; classification_label?: string | null; group?: number };
+/** How the pet is related to the report (2026-11-26, backend utils/owner_matching.py). Only related pets are listed. */
+const GROUP_LABEL: Record<number, { cls: string; label: string }> = {
+  1: { cls: 'strong', label: 'Direct link' },
+  2: { cls: 'strong', label: 'Colour and breed match' },
+  3: { cls: 'potential', label: 'Colour match, nearby' },
+  4: { cls: 'potential', label: 'Possible colour match' },
+  5: { cls: 'low', label: 'Breed match only' },
+};
 function matchClass(m: MatchLike): { cls: string; label: string } | null {
+  if (m.group && GROUP_LABEL[m.group]) return GROUP_LABEL[m.group];
   if (m.classification && m.classification_label) return { cls: m.classification, label: m.classification_label };
   if (m.score === null || m.score === undefined) return null;
   if (m.score >= 75) return { cls: 'strong', label: 'Strong Possible Match' };
   if (m.score >= 52) return { cls: 'potential', label: 'Potential Match' };
   return { cls: 'low', label: 'Low Confidence Match' };
 }
-const VERDICT_LABEL: Record<string, string> = { match: 'Match', similar: 'Similar', differs: 'Differs', unknown: 'Not given' };
-function attrVerdict(a: { score: number | null; verdict?: string | null }): string | null {
-  if (a.score === null) return null;
-  return a.verdict || (a.score >= 80 ? 'match' : a.score >= 40 ? 'similar' : 'differs');
+/** The plain lines for one candidate (older answers without `lines` fall back to Matched and Differs). */
+function compareLines(m: ApiPossibleOwner['matching']): CompareLine[] {
+  if (!m) return [];
+  if (m.lines && m.lines.length > 0) return m.lines;
+  return [
+    ...(m.matched ?? []).map((text) => ({ kind: 'matched' as const, text })),
+    ...(m.differs ?? []).map((text) => ({ kind: 'differs' as const, text })),
+  ];
 }
 
 const CLASS_TONE: Record<string, Tone> = {
@@ -138,6 +143,11 @@ const when = (iso: string | null | undefined) => (iso ? fmtDateTime(fromServer(i
 const newKey = (prefix = 'ov') =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
+/** The owner with the phone and email read for them (the list never carries them). */
+function withContact(o: ApiPossibleOwner, x: ApiOwnerContact | undefined): ApiPossibleOwner {
+  return x ? { ...o, resident: { ...o.resident, phone: x.phone, email: x.email } } : o;
+}
+
 function canSendOwnerWarning(c: Case, owner?: ApiPossibleOwner): boolean {
   if (c.status === 'closed') return false;
   if (c.identity.status !== 'identified' || c.ownership.status !== 'confirmed') return false;
@@ -175,7 +185,6 @@ export default function PossibleOwnersBlock({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [page, setPage] = useState(1);
-  const [showAllLower, setShowAllLower] = useState(false);
 
   const load = useCallback(() => {
     if (!rid) return;
@@ -197,14 +206,26 @@ export default function PossibleOwnersBlock({
     setPage(1);
   }, [rid]);
 
+  // Phone and email are read only for the owner the Leader opens (2026-11-26, GET .../owners/{pet_id}/contact)
+  const [contacts, setContacts] = useState<Record<number, ApiOwnerContact>>({});
+  const openPet = open?.owner.pet_id;
+  useEffect(() => {
+    if (!rid || openPet === undefined || contacts[openPet]) return;
+    let live = true;
+    adminApi.ownerContact(rid, openPet).then(
+      (x) => { if (live) setContacts((prev) => ({ ...prev, [openPet]: x })); },
+      () => undefined,
+    );
+    return () => { live = false; };
+  }, [rid, openPet, contacts]);
+  const shown: Open | null = open ? { ...open, owner: withContact(open.owner, contacts[open.owner.pet_id]) } : null;
+
   if (!rid || (data && !data.applicable)) return null;
   if (!data && !loadError) return null;
 
+  // The server lists only pets related to the report, so nothing is hidden here
   const allCandidates = data?.candidates ?? [];
-  const highConfidenceCandidates = allCandidates.filter(isHighConfidenceCandidate);
-  const lowerScoringCount = allCandidates.length - highConfidenceCandidates.length;
-  const canFilterLower = lowerScoringCount > 0;
-  const candidates = canFilterLower && !showAllLower ? highConfidenceCandidates : allCandidates;
+  const candidates = allCandidates;
   const total = candidates.length;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const current = Math.min(page, totalPages);
@@ -225,41 +246,10 @@ export default function PossibleOwnersBlock({
         ) : null}
         {allCandidates.length === 0 ? (
           <p className="sa-small sa-text-2">
-            No registered pet matches this report yet. When the Pet Registry matching finds one, its owner appears here so you can message them or send an official warning.
+            {data.empty_reason ?? 'No registered pet matches this report yet.'} When a registered pet fits, its owner appears here so you can message them or send an official warning.
           </p>
         ) : (
           <>
-            {canFilterLower ? (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e7e2da] bg-[#faf7f2] px-3 py-2 text-xs">
-                <span className="text-[var(--sa-text-2)]">
-                  {showAllLower
-                    ? `Showing all ${plural(allCandidates.length, 'candidate')} (including ${plural(lowerScoringCount, 'weaker match', 'weaker matches')})`
-                    : highConfidenceCandidates.length > 0
-                      ? `Showing ${plural(highConfidenceCandidates.length, 'closest match', 'closest matches')}`
-                      : `No close matches — ${plural(lowerScoringCount, 'weaker match', 'weaker matches')} hidden`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAllLower((prev) => !prev);
-                    setPage(1);
-                  }}
-                  aria-expanded={showAllLower}
-                  className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[var(--sa-brand)] hover:underline"
-                >
-                  <span>
-                    {showAllLower
-                      ? 'Hide lower-scoring candidates'
-                      : `Show lower-scoring candidates (${lowerScoringCount})`}
-                  </span>
-                  <ChevronDown
-                    size={14}
-                    aria-hidden="true"
-                    className={`transition-transform duration-200 ${showAllLower ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              </div>
-            ) : null}
             <ul className="sa-po-list">
               {pagedCandidates.map((o, idx) => {
                 const overallIdx = (current - 1) * PAGE_SIZE + idx;
@@ -313,43 +303,43 @@ export default function PossibleOwnersBlock({
     ) : null;
 
   const dialog =
-    open && data ? (
-      open.kind === 'details' ? (
+    shown && data ? (
+      shown.kind === 'details' ? (
         <OwnerDetailsDialog
           c={c}
-          o={open.owner}
-          rank={open.rank}
-          isTopMatch={open.isTopMatch}
+          o={shown.owner}
+          rank={shown.rank}
+          isTopMatch={shown.isTopMatch}
           animal={data.animal}
           onClose={() => setOpen(null)}
           onOpenMessage={() =>
             setOpen({
               kind: 'message',
-              owner: open.owner,
+              owner: shown.owner,
               initialType:
-                open.owner.status === 'identified' || open.owner.status === 'unable_to_contact'
+                shown.owner.status === 'identified' || shown.owner.status === 'unable_to_contact'
                   ? 'ownership_verification'
                   : 'direct_message',
             })
           }
-          onOpenWarning={() => setOpen({ kind: 'warning', owner: open.owner })}
+          onOpenWarning={() => setOpen({ kind: 'warning', owner: shown.owner })}
         />
-      ) : open.kind === 'warning' ? (
-        canSendOwnerWarning(c, open.owner) ? (
+      ) : shown.kind === 'warning' ? (
+        canSendOwnerWarning(c, shown.owner) ? (
         <SendOwnerWarningDialog
           c={c}
           target={{
-            userId: open.owner.resident.user_id,
-            ownerName: open.owner.resident.name,
-            ownerPhone: open.owner.resident.phone,
-            ownerEmail: open.owner.resident.email,
-            ownerAddress: open.owner.resident.address || open.owner.registered_address,
-            petId: open.owner.pet_id,
-            petName: open.owner.pet.name,
-            petSpecies: open.owner.pet.species,
-            petBreed: open.owner.pet.breed,
-            petColour: open.owner.pet.colour,
-            petReference: open.owner.pet.reference_code,
+            userId: shown.owner.resident.user_id,
+            ownerName: shown.owner.resident.name,
+            ownerPhone: shown.owner.resident.phone,
+            ownerEmail: shown.owner.resident.email,
+            ownerAddress: shown.owner.resident.address || shown.owner.registered_address,
+            petId: shown.owner.pet_id,
+            petName: shown.owner.pet.name,
+            petSpecies: shown.owner.pet.species,
+            petBreed: shown.owner.pet.breed,
+            petColour: shown.owner.pet.colour,
+            petReference: shown.owner.pet.reference_code,
           }}
           onClose={() => setOpen(null)}
           onSent={() => {
@@ -360,7 +350,7 @@ export default function PossibleOwnersBlock({
         ) : null
       ) : (
         <OwnerDialog
-          open={open}
+          open={shown}
           data={data}
           reportId={rid}
           caseId={c.id}
@@ -425,12 +415,6 @@ function OwnerCard({
   ]
     .filter(Boolean)
     .join(' · ');
-  const reasons =
-    m?.reasons && m.reasons.length > 0
-      ? m.reasons
-      : m?.explanation
-        ? [m.explanation]
-        : [];
   const history = [...o.earlier_requests]
     .reverse()
     .flatMap((x) => x.events)
@@ -476,12 +460,9 @@ function OwnerCard({
             <span className="sa-text-3"> · Pet ID #{o.pet_id}</span>
           </p>
           {facts ? <p className="sa-meta mt-0.5">{facts}</p> : null}
-          {reasons.length > 0 ? (
-            <div className="mt-2 rounded-lg border border-[#ede7de] bg-[#faf7f2]/85 px-3 py-1.5 text-xs leading-relaxed text-[var(--sa-text-2)]">
-              <span className="font-semibold text-[var(--sa-text-1)]">Reasons: </span>
-              {reasons.join(' ')}
-            </div>
-          ) : null}
+          <div className="mt-2">
+            <ComparisonLines lines={compareLines(m)} />
+          </div>
           <div className="sa-meta mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5">
             {o.resident.phone ? (
               <span className="inline-flex items-center gap-1">
@@ -508,31 +489,6 @@ function OwnerCard({
           <span className="sa-meta">Staff-identified match</span>
         ) : null}
       </div>
-
-      {m && m.attributes.some((a) => a.available) ? (
-        <ul className="mt-3 grid list-none grid-cols-1 gap-1.5 p-0 sm:grid-cols-2" aria-label="Matching attributes">
-          {m.attributes
-            .filter((a) => a.available)
-            .map((a) => (
-              <li
-                key={a.key}
-                className="flex flex-col gap-0.5 rounded-lg border border-[#ede7de] bg-white/80 px-2.5 py-1.5 text-xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--sa-text-1)]">{a.label}</span>
-                  {attrVerdict(a) ? (
-                    <span className="rounded-full bg-[#f5f0e8] px-1.5 py-0.5 text-[11px] font-semibold text-[#57534e]">
-                      {VERDICT_LABEL[attrVerdict(a)!] ?? attrVerdict(a)}
-                    </span>
-                  ) : null}
-                </div>
-                {a.explanation ? (
-                  <span className="text-[11px] leading-snug text-[var(--sa-text-2)]">{a.explanation}</span>
-                ) : null}
-              </li>
-            ))}
-        </ul>
-      ) : null}
 
       {r ? <RequestLine r={r} /> : null}
 
@@ -753,13 +709,6 @@ function OwnerDetailsDialog({
     null;
   const petPhotoUrl = o.pet.photo_url || null;
 
-  const reasons =
-    m?.reasons && m.reasons.length > 0
-      ? m.reasons
-      : m?.explanation
-        ? [m.explanation]
-        : [];
-
   const history = [...o.earlier_requests]
     .reverse()
     .flatMap((x) => x.events)
@@ -953,72 +902,11 @@ function OwnerDetailsDialog({
           </table>
         </div>
 
-        {/* Accuracy Scoring & Multi-Attribute Breakdown */}
-        {m ? (
-          <div className="sa-mscore">
-            <div className="sa-mscore__head">
-              {m.score !== null ? <span className="sa-mscore__total">{m.score}</span> : null}
-              <span className="sa-text-2">Matching score (for ranking only, not a probability)</span>
-              {m.classification_label ? (
-                <Badge tone={CLASS_TONE[m.classification ?? ''] ?? 'neutral'}>
-                  {m.classification_label}
-                </Badge>
-              ) : null}
-              {m.coverage !== null ? (
-                <span className="sa-small sa-text-3">
-                  {m.coverage}% of information compared
-                </span>
-              ) : null}
-            </div>
-
-            {reasons.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {reasons.map((r, i) => (
-                  <Badge key={i} tone="sage" icon={Check}>
-                    {r}
-                  </Badge>
-                ))}
-              </div>
-            ) : null}
-
-            {m.attributes && m.attributes.length > 0 ? (
-              <ul className="sa-mscore__attrs" aria-label="Matching details">
-                {m.attributes.map((a) => {
-                  const score = a.score;
-                  const verdict =
-                    a.verdict ||
-                    (score !== null && score >= 80
-                      ? 'match'
-                      : score !== null && score >= 40
-                        ? 'similar'
-                        : 'differs');
-                  return (
-                    <li key={a.key} className="sa-mscore__attr" data-available={a.available}>
-                      <span className="sa-mscore__name">{a.label}</span>
-                      <span className="sa-mscore__num">
-                        {a.available && score !== null ? `${score}%` : '—'}
-                      </span>
-                      <span className="sa-mscore__text">
-                        {a.explanation || 'No details'}
-                        {a.weight ? <span className="sa-text-3"> · weight {a.weight}%</span> : null}
-                      </span>
-                      {a.available && score !== null ? (
-                        <span
-                          className="sa-mscore__bar"
-                          data-verdict={verdict}
-                          role="img"
-                          aria-label={`${a.label}: ${score}%`}
-                        >
-                          <span style={{ width: `${Math.min(100, Math.max(0, score))}%` }} />
-                        </span>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
+        <ComparisonLines
+          lines={compareLines(m)}
+          title="How this pet compares with the report"
+          note="Photos are not compared. Look at them side by side above."
+        />
 
         {/* Registered Owner & Household Information */}
         <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-sand/30 flex flex-col gap-3">
@@ -1779,20 +1667,27 @@ export function CaseWarningsSection({ c, hideSendButton = false }: { c: Case; hi
       .then((res) => {
         const first = res.candidates[0];
         if (first && first.resident?.user_id) {
-          setDefaultTarget({
-            userId: first.resident.user_id,
-            ownerName: first.resident.name,
-            ownerPhone: first.resident.phone,
-            ownerEmail: first.resident.email,
-            ownerAddress: first.resident.address || first.registered_address,
-            petId: first.pet_id,
-            petName: first.pet.name,
-            petSpecies: first.pet.species,
-            petBreed: first.pet.breed,
-            petColour: first.pet.colour,
-            petReference: first.pet.reference_code,
-          });
+          // The list carries no phone or email: read them for this one owner (a failure leaves them blank)
+          return adminApi
+            .ownerContact(rid, first.pet_id)
+            .catch(() => undefined)
+            .then((x) => {
+              setDefaultTarget({
+                userId: first.resident.user_id,
+                ownerName: first.resident.name,
+                ownerPhone: x?.phone ?? null,
+                ownerEmail: x?.email ?? null,
+                ownerAddress: first.resident.address || first.registered_address,
+                petId: first.pet_id,
+                petName: first.pet.name,
+                petSpecies: first.pet.species,
+                petBreed: first.pet.breed,
+                petColour: first.pet.colour,
+                petReference: first.pet.reference_code,
+              });
+            });
         }
+        return undefined;
       })
       .catch(() => undefined);
   }, [rid, c.registeredPet]);

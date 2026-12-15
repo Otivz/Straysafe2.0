@@ -1860,8 +1860,8 @@ def analyze_report_media(
             try:
                 cropped_bytes_io = io.BytesIO()
                 cropped_img.convert("RGB").save(cropped_bytes_io, format='JPEG')
-                extracted_color_str = extract_dominant_colors(cropped_bytes_io.getvalue(), max_colors=2, min_share=0.15,
-                                                              drop_shading_gray=True)
+                extracted_color_str = extract_dominant_colors(cropped_bytes_io.getvalue(), max_colors=2, min_share=0.12,
+                                                              drop_shading_gray=True, group_shades=True)
                 extracted_colors = [c.strip() for c in extracted_color_str.split(',') if c.strip() and c.strip() != "Unknown"]
                 p_color = extracted_colors[0] if extracted_colors else "Unknown"
                 s_color = extracted_colors[1] if len(extracted_colors) > 1 else "None"

@@ -643,7 +643,11 @@ export interface ApiPossibleOwner {
   registered_address: string | null;
   matching: {
     method: 'multi_attribute' | 'registry' | 'manual'; label: string; score: number | null; classification: string | null; classification_label: string | null;
-    coverage: number | null; attributes: ApiOwnerMatchAttribute[]; reasons?: string[]; explanation: string | null
+    coverage: number | null; attributes: ApiOwnerMatchAttribute[]; reasons?: string[]; explanation: string | null;
+    /** How the pet is related to the report (utils/owner_matching.py): 1 direct link ... 5 breed only. Since 2026-11-26. */
+    group?: number; matched?: string[]; differs?: string[];
+    /** Plain lines for the screen (components/ComparisonLines.tsx). */
+    lines?: Array<{ kind: 'matched' | 'partial' | 'differs' | 'not_compared'; text: string }>
   } | null;
   status: ApiOwnerStatus; status_label: string;
   request: ApiOwnerRequest | null; earlier_requests: ApiOwnerRequest[];
@@ -653,7 +657,11 @@ export interface ApiPossibleOwners {
   applicable: boolean; reason: string | null; can_contact: boolean; blocked_reason: string | null; template: string | null;
   animal: { reference: string | null; animal_type: string | null; breed: string | null; colour: string | null; size: string | null; subdivision: string | null; reported_at: string | null; photo_count: number } | null;
   candidates: ApiPossibleOwner[]; request_id?: number;
+  /** Why the list is empty (nothing in the report to match on, or no animal type). */
+  empty_reason?: string | null;
 }
+/** One listed possible owner's phone and email: the list itself never carries them (2026-11-26). */
+export interface ApiOwnerContact { pet_id: number; user_id: number; phone: string | null; email: string | null }
 
 export const adminApi = {
   /** Every case summary the Leader may see, newest first (read in pages). `truncated` says the safety stop was reached. */
@@ -736,6 +744,8 @@ export const adminApi = {
         time: number | null;
       };
       reasons: string[];
+      /** Plain lines for Related Report Review, strongest first (backend utils/duplicate_detection.plain_lines). */
+      lines?: Array<{ kind: 'matched' | 'partial' | 'differs' | 'not_compared'; text: string }>;
     }>;
   }>(`/cases/${reportId}/duplicates`),
   duplicateDecision: (reportId: number, body: { other_report_id: number; decision: 'not_duplicate' | 'defer'; reason?: string }) =>
@@ -846,6 +856,9 @@ export const adminApi = {
   messagesUnread: () => httpGet<{ conversations: number; messages: number }>('/case-messages/unread-count'),
   /** Possible Pet Owners of a case: registered pets the matching linked to it, their owner, what matched and the verification status. */
   possibleOwners: (reportId: number) => httpGet<ApiPossibleOwners>(`/owner-verification/reports/${reportId}`),
+  /** Phone and email of one owner in that list, read only when the Leader opens them. */
+  ownerContact: (reportId: number, petId: number) =>
+    httpGet<ApiOwnerContact>(`/owner-verification/reports/${reportId}/owners/${petId}/contact`),
   /** Contact Possible Owner: the verification request and its conversation (tied to the case), with the Leader's edited message. */
   contactPossibleOwner: (reportId: number, petId: number, message: string, clientRequestId: string) =>
     httpPost<ApiPossibleOwners>(`/owner-verification/reports/${reportId}/contact`, { pet_id: petId, message, client_request_id: clientRequestId }),

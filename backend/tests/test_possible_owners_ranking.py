@@ -182,35 +182,34 @@ def test_ss_2026_0010_ranking():
     assert res["applicable"] is True
     cands = res["candidates"]
 
-    # 1. Mandatory species filter: only the 22 registered cats in Selera Homes are returned (0 dogs)
-    assert len(cands) == 22, f"Expected 22 cat candidates, got {len(cands)}"
+    # 1. Only cats RELATED to the report are listed (2026-11-26, utils/owner_matching.py): the report says "Tabby, Puspin" and has no colour,
+    #    so the tabby Puspins are listed, and not the 19 other cats (a purebred is never "a Puspin"; another coat pattern conflicts)
+    names = sorted(c["pet"]["name"] for c in cands)
+    assert names == ["Kaloy", "Kuting", "Mingming"], names
     assert all(c["pet"]["species"] == "Cat" for c in cands), "Found non-Cat candidate in Cat report!"
+    assert not any(c["pet"]["name"] in ("Molly", "Matcha") for c in cands), "a purebred must not be listed for a Puspin report"
 
-    # 2. Sorted strictly from highest to lowest matching score
-    scores = [c["matching"]["score"] for c in cands]
-    assert scores == sorted(scores, reverse=True), f"Candidates not sorted descending: {scores}"
+    # 2. Ranked by matching group, then distance; ranks are 1..n
+    groups = [c["matching"]["group"] for c in cands]
+    assert groups == sorted(groups), groups
+    assert [c["rank"] for c in cands] == list(range(1, len(cands) + 1))
 
-    # 3. Every Puspin (Pusang Pinoy) ranks above every non-Puspin breed (Scottish Fold, British Shorthair, Persian, etc.)
-    puspin_ranks = [c["rank"] for c in cands if "Puspin" in (c["pet"]["breed"] or "")]
-    non_puspin_ranks = [c["rank"] for c in cands if "Puspin" not in (c["pet"]["breed"] or "")]
-    assert len(puspin_ranks) == 8
-    assert max(puspin_ranks) < min(non_puspin_ranks), (
-        f"Expected all Puspin candidates ({puspin_ranks}) to outrank non-Puspin breeds ({non_puspin_ranks})"
-    )
+    # 3. Every listed pet says what matched and what differs; the score and reasons are still sent
+    for c in cands:
+        assert c["matching"]["matched"] and any("tabby" in d for d in c["matching"]["differs"]), c["matching"]
+        assert c["matching"]["reasons"] and c["matching"]["score"] is not None
 
-    # 4. Top candidate is a Tabby Puspin with is_top_match=True and strong accuracy score
-    top = cands[0]
-    assert top["rank"] == 1
-    assert top["is_top_match"] is True
-    assert "Puspin" in (top["pet"]["breed"] or "")
-    assert top["matching"]["score"] >= 80
-    assert top["matching"]["classification"] == "strong"
-    assert top["matching"]["reasons"] and len(top["matching"]["reasons"]) >= 1
+    # 3b. The screen's plain lines: Matched / Partly matches / Differs / Not compared, no percentages, strongest first
+    order = ["matched", "partial", "differs", "not_compared"]
+    for c in cands:
+        lines = c["matching"]["lines"]
+        assert lines and all(l["kind"] in order and "%" not in l["text"] for l in lines), lines
+        assert [l["kind"] for l in lines] == sorted((l["kind"] for l in lines), key=order.index), lines
+        assert any(l["text"].startswith("Breed:") or l["text"].startswith("Same breed") for l in lines), lines
 
-    # 5. Nadine Villamor - Molly (Scottish Fold) must NOT be ranked first; it must rank below all Puspins with breed-differs reason
-    molly = next(c for c in cands if c["pet"]["name"] == "Molly")
-    assert molly["rank"] > 8, f"Expected Molly (Scottish Fold) to rank below all 8 Puspins, got rank {molly['rank']}"
-    assert any("breed differs" in r.lower() for r in molly["matching"]["reasons"]), molly["matching"]["reasons"]
+    # 4. A partial colour match is never called the top match
+    assert cands[0]["rank"] == 1 and cands[0]["is_top_match"] is False
+    assert res["empty_reason"] is None
 
     # 6. Pre-existing synthetic ReportMatch fixture compatibility
     rep_fixture = Report(
@@ -253,21 +252,23 @@ def test_ss_2026_0010_ranking():
     )
     db.commit()
     res_fix = OV.possible_owners(db, 99, leader)
-    # The stored match is listed with its own score, next to the subdivision's other registered dogs (no test-only shortcut any more)
+    # The matched pet is listed next to the subdivision's other registered dogs, but its stored result (with the AI photo comparison) is
+    # not shown: it is scored from the recorded details like every other pet (2026-11-26, no AI)
     assert all(c["pet"]["species"] == "Dog" for c in res_fix["candidates"])
     cf = next(c for c in res_fix["candidates"] if c["pet_id"] == bantay_pet.pet_id)
-    expected = 82 if (bantay_pet.status or "").lower() != "lost" else None
-    if expected is not None:
-        assert cf["matching"]["score"] == 82, cf["matching"]["score"]
-        assert cf["matching"]["classification_label"] == "Strong Possible Match"
-    assert [a["label"] for a in cf["matching"]["attributes"]][:3] == ["Visual similarity", "Location", "Breed"]
+    assert [a["key"] for a in cf["matching"]["attributes"]][:4] == ["breed", "coat", "description", "location"]
+    shown = str(cf["matching"])
+    assert not any(word in shown for word in ("visual", "Visual", "Photo match", "Same breed and nearby")), shown
+    live = OV._score_pet_candidate(db.get(Report, 99), bantay_pet, bantay_pet.owner)
+    if (bantay_pet.status or "").lower() != "lost":
+        assert cf["matching"]["score"] == live["score"], (cf["matching"]["score"], live["score"])
 
-    print("SS-2026-0010 RANKED CANDIDATES (All 20 Registered Cats in Selera Homes):")
+    print("SS-2026-0010 RANKED CANDIDATES (only the cats related to the report):")
     for c in cands:
         print(
             f"{c['rank']:2d}. {c['resident']['name']} - {c['pet']['name']} ({c['pet']['reference_code']}, ID #{c['pet_id']}) | "
             f"Breed: {c['pet']['breed']} | Colors: {c['pet']['colour']} | "
-            f"Score: {c['matching']['score']}% ({c['matching']['classification_label']}) | "
+            f"Group: {c['matching']['group']} | Score: {c['matching']['score']}% | "
             f"Reasons: {' '.join(c['matching']['reasons'])}"
         )
     print("\nALL POSSIBLE OWNER RANKING CHECKS PASSED!")
@@ -292,7 +293,7 @@ def test_signals_and_location_text():
     db, leader, reporter = build_test_session()
     now = datetime.now()
     rep = Report(report_id=20, user_id=reporter.user_id, category_id=2, current_status_id=2, case_status="under_assessment",
-                 subdivision_id=1, animal_type="Cat", animal_breed="Tabby, Puspin (Pusang Pinoy)", description="friendly cat",
+                 subdivision_id=1, animal_type="Cat", animal_breed="Puspin", animal_colors=["White"], description="friendly cat",
                  landmark="near the gate", latitude=Decimal("14.80120000"), longitude=Decimal("121.00340000"), created_at=now)
     db.add(rep)
     db.commit()
@@ -320,6 +321,7 @@ def test_signals_and_location_text():
     lm = after[lost_pet.pet_id]["matching"]
     assert lm["score"] == min(100, before[lost_pet.pet_id]["matching"]["score"] + OV.LOST_BONUS), (lm["score"], before[lost_pet.pet_id]["matching"]["score"])
     assert any("marked this pet Lost" in r for r in lm["reasons"])
+    assert any(l["kind"] == "matched" and "marked this pet Lost" in l["text"] for l in lm["lines"]), lm["lines"]
     assert lm["signals"]["lost"] is True and lm["signals"]["bonus"] > 0
     assert any(a["key"] == "signals" and a["available"] for a in lm["attributes"])
 
@@ -340,6 +342,88 @@ def test_signals_and_location_text():
     print("SIGNAL AND LOCATION CHECKS PASSED!")
 
 
+def test_unlisted_breeds_never_break_the_list():
+    """A breed that is not on the known list (a misspelling, a mix, a local name) is compared as typed, never an error."""
+    values = ["Mixed", "Mixed breed", "Mix", "Shitzu", "Shih-Tzu", "Pitbull", "German Sheperd", "Terrier", "Retriever", "Native",
+              "Yorkie", "Dalmation", "Other", "Taong ibon"]
+    for value in values:
+        OV._extract_breeds(value)        # raised AttributeError before 2026-11-26
+    assert OV._extract_breeds("Mixed") == (set(), None), OV._extract_breeds("Mixed")
+    assert OV._extract_breeds("Taong ibon")[0] == {"taong ibon"}, OV._extract_breeds("Taong ibon")
+    assert OV._extract_breeds("Black Terrier")[0] == {"terrier"}, OV._extract_breeds("Black Terrier")
+
+    db, leader, reporter = build_test_session()
+    rep = Report(report_id=30, user_id=reporter.user_id, category_id=2, current_status_id=2, case_status="under_assessment",
+                 subdivision_id=1, animal_type="Cat", animal_breed="Taong ibon", animal_colors=["White"], description="cat near the gate",
+                 latitude=Decimal("14.80120000"), longitude=Decimal("121.00340000"))
+    db.add(rep)
+    db.commit()
+    listed = OV.possible_owners(db, 30, leader)["candidates"]
+    assert listed, "the list must still load for an unlisted breed"
+    # An unrecognised breed is not treated as a purebred: white Puspins are still listed
+    assert any("Puspin" in (c["pet"]["breed"] or "") for c in listed), [c["pet"]["breed"] for c in listed]
+    print("UNLISTED BREED CHECKS PASSED!")
+
+
+def test_only_related_pets():
+    """No colour and no breed: nobody is listed, with a reason. Unknown species: nobody either. "not friendly" is not friendly."""
+    db, leader, reporter = build_test_session()
+    base = dict(user_id=reporter.user_id, category_id=2, current_status_id=2, case_status="under_assessment", subdivision_id=1,
+                latitude=Decimal("14.80120000"), longitude=Decimal("121.00340000"))
+    db.add_all([Report(report_id=40, animal_type="Dog", description="dog near the gate", **base),
+                Report(report_id=41, animal_type="Unknown", animal_colors=["Black"], **base),
+                Report(report_id=42, animal_type="Dog", animal_colors=["Black"], description="Black dog, not friendly, tried to bite", **base)])
+    db.commit()
+    nothing = OV.possible_owners(db, 40, leader)
+    assert nothing["candidates"] == [] and "Add the colour or breed" in nothing["empty_reason"], nothing["empty_reason"]
+    unknown = OV.possible_owners(db, 41, leader)
+    assert unknown["candidates"] == [] and "animal type" in unknown["empty_reason"], unknown["empty_reason"]
+    black = OV.possible_owners(db, 42, leader)["candidates"]
+    # black, or a near shade (gray), never an unrelated colour
+    assert black and all(any(w in (c["pet"]["colour"] or "").lower() for w in ("black", "gray", "grey", "silver")) for c in black), \
+        [c["pet"]["colour"] for c in black]
+    assert all("black" in (c["pet"]["colour"] or "").lower() or any(d.startswith("Similar shade") for d in c["matching"]["differs"])
+               for c in black), [(c["pet"]["colour"], c["matching"]["differs"]) for c in black]
+    assert not any("friendly temperament" in " ".join(c["matching"]["reasons"]) for c in black)
+    print("ONLY-RELATED CHECKS PASSED!")
+
+
+def test_contact_details_only_on_request():
+    """The list never carries phone or email; one listed owner's contact is read on its own, and only by staff."""
+    from fastapi import HTTPException
+    from app.routes import owner_verification as route
+
+    db, leader, reporter = build_test_session()
+    db.add(Report(report_id=50, user_id=reporter.user_id, category_id=2, current_status_id=2, case_status="under_assessment",
+                  subdivision_id=1, animal_type="Cat", animal_breed="Puspin", animal_colors=["White"],
+                  latitude=Decimal("14.80120000"), longitude=Decimal("121.00340000")))
+    db.commit()
+    listed = OV.possible_owners(db, 50, leader)["candidates"]
+    assert listed and all(c["resident"]["phone"] is None and c["resident"]["email"] is None for c in listed)
+
+    first = listed[0]
+    owner = db.get(User, first["resident"]["user_id"])
+    got = route.possible_owner_contact(50, first["pet_id"], db, leader)
+    assert got["phone"] == owner.phone and got["email"] == owner.email and got["user_id"] == owner.user_id, got
+
+    unlisted = db.query(Pet).filter(Pet.pet_type == "Dog").first()      # never a possible owner for a cat report
+    for pid in (unlisted.pet_id, 999999):
+        try:
+            route.possible_owner_contact(50, pid, db, leader)
+            raise AssertionError("an unlisted pet must not give a contact")
+        except HTTPException as e:
+            assert e.status_code == 404, e.status_code
+    try:
+        route.possible_owner_contact(50, first["pet_id"], db, reporter)
+        raise AssertionError("a resident must not read a possible owner's contact")
+    except HTTPException as e:
+        assert e.status_code == 403, e.status_code
+    print("CONTACT PRIVACY CHECKS PASSED!")
+
+
 if __name__ == "__main__":
     test_ss_2026_0010_ranking()
     test_signals_and_location_text()
+    test_unlisted_breeds_never_break_the_list()
+    test_only_related_pets()
+    test_contact_details_only_on_request()

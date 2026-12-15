@@ -512,6 +512,7 @@ export function followUpFromApi(f: ApiCaseDetail['followups'][number]): FollowUp
     id: String(f.followup_id), kind: f.kind, title: f.title, ...(f.notes ? { notes: f.notes } : {}), dueAt: fromServerOrNull(f.due_at), status: f.status,
     createdAt: fromServer(f.created_at), createdBy: f.created_by_name ?? 'Case officer',
     ...(f.completed_at ? { completedAt: fromServer(f.completed_at) } : {}), ...(f.completion_note ? { completionNote: f.completion_note } : {}),
+    ...(f.referral_id ? { referralId: String(f.referral_id) } : {}),
   };
 }
 

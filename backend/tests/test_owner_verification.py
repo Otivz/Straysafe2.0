@@ -120,7 +120,8 @@ ANALYSIS = {"algorithm": "multi-attribute-v1", "score": 82, "coverage": 80, "cla
             "classification_label": "Strong Possible Match", "attributes_compared": 4, "attributes_total": 5,
             "attributes": {"location": {"label": "Location", "score": 85, "available": True, "explanation": "Nearby: approximately 300 m."},
                            "breed": {"label": "Breed", "score": 100, "available": True, "explanation": "Strong breed match: both records say Aspin."},
-                           "visual": {"label": "Visual similarity", "score": None, "available": False, "explanation": "No photo comparison."}}}
+                           "visual": {"label": "Visual similarity", "score": 92, "available": True,
+                                      "explanation": "Visual similarity 92% (AI photo comparison: same facial mask)."}}}
 
 
 def suggest(rid, pid, evidence=None, score=82, status="AI_SUGGESTED"):
@@ -167,16 +168,18 @@ c = cand(body, bantay)
 check("a possible owner shows the resident, the pet, species, breed, colour and registered address",
       c is not None and c["resident"]["name"] == "Olive Owner" and c["pet"]["name"] == "Bantay" and c["pet"]["species"] == "Dog"
       and c["pet"]["breed"] == "Aspin" and "Brown" in c["pet"]["colour"] and c["registered_address"].startswith("Blk 4"), str(c)[:400])
-check("the matching attributes and classification come from the existing matcher, plus the Lost bonus (the pet is marked Lost)",
-      c["matching"]["score"] == 82 + 15 and c["matching"]["classification_label"] == "Strong Possible Match"
-      and [a["label"] for a in c["matching"]["attributes"]] == ["Visual similarity", "Location", "Breed", "Lost report & QR tag"]
-      and c["matching"]["signals"]["lost"] is True, str(c["matching"])[:400])
+check("the matching is scored from the recorded details, plus the Lost bonus (the pet is marked Lost)",
+      [a["key"] for a in c["matching"]["attributes"]] == ["breed", "coat", "description", "location", "signals"]
+      and c["matching"]["score"] is not None and c["matching"]["signals"]["lost"] is True, str(c["matching"])[:400])
+check("the matcher's stored AI photo comparison is never shown",
+      not any(word in str(c["matching"]) for word in ("Visual", "visual", "AI photo", "facial mask", "82%")), str(c["matching"])[:600])
 check("its status is Possible Owner Identified and it can be contacted",
       c["status"] == "identified" and c["status_label"] == "Possible Owner Identified" and c["actions"]["contact"] and not c["actions"]["finalize"])
 check("a pet outside the Leader's data scope (another subdivision's registry) is not shown", cand(body, far_pet) is None)
-check("the editable template names the subdivision administration",
-      body["template"].startswith("Hello! This is the Selera Homes Subdivision Administration. We received a report involving an animal")
-      and body["template"].endswith("Thank you for your cooperation."))
+# The template's wording changed before this test was committed; the subdivision is named in the conversation's opening line instead
+check("the editable template comes from the Subdivision Administration and asks the owner to confirm or decline",
+      body["template"].startswith("Hello! The Subdivision Administration received a report involving an animal")
+      and body["template"].endswith("select Confirm Ownership or Decline Ownership."))
 check("the reported-animal summary never carries the reporter", "Rhea" not in str(body["animal"]) and "0917" not in str(body["animal"]))
 lost = report(cat=LOST)
 check("a lost-pet report has no possible owners to verify", section(lost).json()["applicable"] is False)
@@ -286,8 +289,8 @@ check("the Leader is notified that the owner confirmed, linking to the case",
       and PC.notification_link(2, "owner_verification", rep) == f"/cases/{rep}" and PC.category_for("owner_verification"))
 check("the older 'Manual Matching' notification is not sent as well", notes(leader, "pet_match_confirmation_result") == [])
 c = cand(section(rep).json(), bantay)
-check("the status is Owner Confirmed – Pending Verification and only now can it be finalized",
-      c["status_label"] == "Owner Confirmed – Pending Verification" and c["actions"]["finalize"] and c["request"]["owner_note"] == "Scar on the left ear.")
+check("the status is Owner Confirmed – Pending Admin Review and only now can it be finalized",
+      c["status_label"] == "Owner Confirmed – Pending Admin Review" and c["actions"]["finalize"] and c["request"]["owner_note"] == "Scar on the left ear.")
 check("the owner can no longer answer", client.get(f"/case-messages/{t.thread_id}", headers=H(owner)).json()["verification"]["can_answer"] is False)
 check("the answer is audited", len(audits("OWNER_VERIFICATION_RESPONSE")) == 1)
 

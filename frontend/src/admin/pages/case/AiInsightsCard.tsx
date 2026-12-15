@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, ChevronDown, Copy, ImageOff, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ChevronDown, Copy, ImageOff, RefreshCw, Sparkles, Undo2 } from 'lucide-react';
 import { PriorityMark } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { Callout } from '../../components/layout';
@@ -21,6 +21,22 @@ const EVIDENCE_FLAG_LABEL: Record<AiEvidenceFlag, string> = {
   no_animal: 'No animal detected',
   contradicts_description: 'Photo may contradict description',
 };
+
+const AI_PRIORITY_REASON = 'Applied the AI-suggested priority after review.';
+
+/**
+ * The priority the case had before "Apply priority", read from the case history (so it survives a reload), or null when the latest
+ * priority change was not the applied AI suggestion, or the earlier value was not recorded.
+ */
+function priorityBeforeAiApply(c: Case): Priority | null {
+  const last = c.timeline.filter((e) => e.kind === 'priority').reduce<Case['timeline'][number] | null>((a, e) => (!a || e.at > a.at ? e : a), null);
+  if (!last || !last.detail?.includes(AI_PRIORITY_REASON)) return null;
+  const change = last.changes?.find((ch) => ch.field === 'Priority');
+  if (!change?.before || change.after !== PRIORITIES[c.priority].label) return null;
+  const key = change.before.trim().toLowerCase();
+  const before = (key === 'medium' ? 'normal' : key) as Priority;
+  return before in PRIORITIES && before !== c.priority ? before : null;
+}
 
 type Load = { state: 'loading' } | { state: 'ready'; data: ApiAiInsights } | { state: 'failed' };
 
@@ -188,8 +204,16 @@ export default function AiInsightsCard({ c, openDialog, onComplaintAction }: {
 
   const applyPriority = async () => {
     if (!suggestedPriority) return;
-    if (await run(() => dispatch({ type: 'case/changePriority', id: c.id, to: suggestedPriority, reason: 'Applied the AI-suggested priority after review.' }))) {
+    if (await run(() => dispatch({ type: 'case/changePriority', id: c.id, to: suggestedPriority, reason: AI_PRIORITY_REASON }))) {
       toast.success(`Priority set to ${PRIORITIES[suggestedPriority].label}`);
+    }
+  };
+  // Undo: only while the latest priority change on the case is the applied AI suggestion, so a later change by a person is never undone
+  const undoTo = closed ? null : priorityBeforeAiApply(c);
+  const undoPriority = async () => {
+    if (!undoTo) return;
+    if (await run(() => dispatch({ type: 'case/changePriority', id: c.id, to: undoTo, reason: 'Undid the applied AI-suggested priority.' }))) {
+      toast.success(`Priority set back to ${PRIORITIES[undoTo].label}`);
     }
   };
   const switchCategory = async () => {
@@ -285,6 +309,11 @@ export default function AiInsightsCard({ c, openDialog, onComplaintAction }: {
                         <Button size="sm" variant="secondary" loading={applying} onClick={applyPriority}>Apply priority</Button>
                       ) : suggestedPriority === c.priority ? (
                         <span className="sa-ai__ok"><CheckCircle2 size={14} aria-hidden="true" />Same as the current priority</span>
+                      ) : null}
+                      {undoTo && undoTo !== suggestedPriority ? (
+                        <Button size="sm" variant="secondary" icon={Undo2} loading={applying} onClick={undoPriority}>
+                          Undo (back to {PRIORITIES[undoTo].label})
+                        </Button>
                       ) : null}
                     </div>
                     {insight.priority_reason ? <p className="sa-ai__text">{insight.priority_reason}</p> : null}

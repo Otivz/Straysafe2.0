@@ -1,6 +1,6 @@
 # Possible Pet Owner Verification
 
-Status: Current (2026-11-20). Backend: `backend/app/services/owner_verification.py`, `backend/app/routes/owner_verification.py`. Leader screen: `frontend/src/admin/pages/case/PossibleOwnersBlock.tsx`. Resident screen: `frontend/src/resident/pages/reports/OwnershipVerificationCard.tsx` in the conversation page. Tests: `backend/tests/test_owner_verification.py`.
+Status: Current (2026-11-26). Backend: `backend/app/services/owner_verification.py`, `backend/app/routes/owner_verification.py`. Leader screen: `frontend/src/admin/pages/case/PossibleOwnersBlock.tsx`. Resident screen: `frontend/src/resident/pages/reports/OwnershipVerificationCard.tsx` in the conversation page. Tests: `backend/tests/test_owner_verification.py`.
 
 When the Pet Registry matching points at a registered pet, the Subdivision Leader of the case can ask that pet's owner, through the existing case conversations, whether the reported animal is theirs. **A possible match never confirms ownership.** The owner must say the animal is theirs, and only the Leader (or the Administrator) verifies it afterwards. Neither a score nor a silence decides anything, and the registry's owner is never changed by this flow.
 
@@ -10,7 +10,7 @@ No second messaging, matching or verification system was added:
 
 | Need | Existing part reused |
 | --- | --- |
-| Possible owners | `report_matches` rows for registered pets, made by the Pet Registry matching (`routes/matches.py`, scored by [MULTI_ATTRIBUTE_MATCHING.md](MULTI_ATTRIBUTE_MATCHING.md)) or by a staff member (manual) |
+| Possible owners | `report_matches` rows for registered pets, made by the Pet Registry matching (`routes/matches.py`, [MULTI_ATTRIBUTE_MATCHING.md](MULTI_ATTRIBUTE_MATCHING.md)) or by a staff member (manual), plus the subdivision's other registered pets that are related to the report |
 | Verification record | The owner-first request `pet_match_confirmation_requests` ([MANUAL_REPORT_MATCHING.md](MANUAL_REPORT_MATCHING.md), "Owner confirmation first"), created with the same checks as Send Confirmation (`create_confirmation_request`) |
 | Conversation | A `direct` case conversation (`case_message_threads`, [RESIDENT_MESSAGING.md](RESIDENT_MESSAGING.md)) tied to the report. The possible owner is a member in the role `pet_owner`, with no report of their own. It closes with the case, like every report conversation |
 | Owner's answer | `POST /pet-match-confirmations/{id}/respond` (YES / NO with an optional note), or a reply in the conversation |
@@ -21,7 +21,7 @@ No second messaging, matching or verification system was added:
 
 - **Contact, follow up, mark unreachable, verify:** the Subdivision Leader of the report's subdivision, or the Administrator. On an assigned case, only the assigned officer can act. Residents get `403`.
 - **Pets shown:** only pets inside the Leader's data scope (`utils/matching_scope.py`). A pet registered in another subdivision is never listed. A pet with no owner account is not a possible owner.
-- **Reports:** every case except a Lost Pet report, which names its own owner. The Leader app does not show the section for wild animals.
+- **Reports:** every case except a Lost Pet report, which names its own owner (since 2026-11-26 the server also answers `applicable: false` for one). The Leader app does not show the section for wild animals.
 - **The possible owner:** sees only their own conversation (it is not found for anyone else) and answers only their own request.
 
 ## Statuses
@@ -47,16 +47,19 @@ No second messaging, matching or verification system was added:
      - the pet's name, reference, species, breed, colour and photo;
      - the registered address (or the subdivision);
      - the status, the request's details and the full verification history.
-   - **Matching attributes:** each with its explanation. A score, classification and coverage appear only when the existing matcher produced them; a staff-identified (manual) match shows none.
-   - **Who is listed and how they are ranked** (`services/owner_verification.py`, since 2026-11-22):
-     - Every registered pet of the reported species in the report's subdivision is a candidate. A pet with a stored matcher result keeps that score; any other pet is scored live on breed (30), colour and coat (30), physical description (20) and location (15), normalized over what could be compared.
+   - **How the pet compares (since 2026-11-26):** the card and View details show plain lines grouped as **Matched**, **Partly matches**, **Differs** and **Not compared** (`matching.lines`, shared component `components/ComparisonLines.tsx`, the same as Related Report Review): colour, breed, size, the owner's distance from the pin, and why the pet is listed (linked, staff-added, already contacted, Lost, QR tag). No percentages, weights or score bars are shown. The server still sends the score, classification and attributes for ranking.
+   - **No AI in this section** (since 2026-11-26): the matcher's stored result is never shown here, because its score and explanation can include a Gemini photo comparison. There is no Visual similarity row. The matching used elsewhere in the app is unchanged.
+   - **Who is listed and how they are ranked** (`services/owner_verification.py` with `utils/owner_matching.py`, since 2026-11-26; no AI):
+     - Only pets **related to the report** are listed. A pet linked to the report, staff-added, already contacted, confirmed by the Leader, or found through its QR tag always is. Any other registered pet of the reported species needs a colour link (same colour, or a near shade such as tan and brown) or the same specific breed, and no conflict: a different colour, or Aspin or Puspin against a recognised purebred. Location, temperament or Lost status alone never list a pet. With nothing to match on, the list is empty and `empty_reason` says why.
+     - Ranking groups: direct link, colour and breed, colour within 150 m, other colour link, breed only. Inside a group: no breed difference, closer colour, distance, Lost pets first. Each candidate's `matching` has `group`, `matched` and `differs`. The Leader's card shows the group as its label (Direct link, Colour and breed match, Colour match nearby, Possible colour match, Breed match only) with Matched and Differs lines. Every listed pet is shown: the screen no longer hides lower scores.
+     - The score is still sent. Every pet, with or without a stored matcher result, is scored live from the recorded details on breed (30), colour and coat (30), physical description (20, whole words, never after "no" or "not") and location (15), normalized over what could be compared.
      - Location uses the distance to the owner's registered address, or a street or block named in the report (`Block`/`Blk`, street names of several words). No subdivision names or lot numbers are built in.
-     - **Strong signals are bonuses, not weights,** added to either kind of score, and shown as a "Lost report & QR tag" row and at the top of the reasons:
+     - **Strong signals are bonuses, not weights,** added to the score, and shown as a "Lost report & QR tag" row and at the top of the reasons:
        - the pet is marked **Lost**: +15, or +20 when its lost-pet report is within 14 days of this report;
        - someone scanned the pet's **QR tag and sent a found message** from 3 days before the report onward: +25, at least 90, and the pet is listed first.
      - The classification can only go up with a bonus (75+ Strong, 52+ Potential). A bonus never confirms ownership: the owner must still answer and the Leader must still verify.
 2. **Contact Possible Owner.**
-   - **The message:** the Leader edits the prefilled message, then sends it. The template is the agreed text; the subdivision name comes from the report.
+   - **The message:** the Leader edits the prefilled message, then sends it. The template is the agreed text from the Subdivision Administration; the subdivision is named in the conversation's opening line, which comes from the report.
    - **The conversation:** the server creates the request and opens the conversation (subject "Ownership verification: Report SS-…"). It starts with a system line describing the reported animal (type, breed, colour, size, subdivision, date), followed by the Leader's message.
    - **Direct link:** the Leader's message ends with a link to the verification page, `/resident-app/ownership/{request_id}`. A resent message never gets the link twice.
    - **Contact log and notification:** the message is logged as a contact in the case's activity. The owner gets one unread `ownership_verification` notification (related id = the request), which opens the verification page. It replaces the plain "new message" notification for the same conversation, so the owner is not notified twice.
@@ -74,7 +77,7 @@ No second messaging, matching or verification system was added:
 ## History and audit
 
 **History on the request.** `events` on each request is append-only. Each entry has the kind, the status after it, the time, who acted and a note. The kinds are:
-- `identified`: when the matching found the pet, with the match;
+- `identified`: when the matching found the pet, with the match (no percentage since 2026-11-26; earlier entries keep theirs);
 - `requested`;
 - `contacted`: the conversation and message;
 - `follow_up`: with the attempt number;
@@ -99,7 +102,7 @@ The existing `SEND_PET_MATCH_CONFIRMATION`, `OWNER_PET_MATCH_RESPONSE`, `MANUAL_
 ## Privacy
 
 - **To the possible owner:** never the reporter's name, contact details, free-text description or condition, nor the exact pin. The system line and the answer card describe the animal only. The Leader appears as "Subdivision Leader".
-- **To the Leader:** a possible owner's name and registered address, for pets in their own scope only. No phone or email is added by this section; the registered-pet panel keeps its own rules.
+- **To the Leader:** a possible owner's name and registered address, for pets in their own scope only. Since 2026-11-26 the list carries no phone or email: they are read for one owner, when the Leader opens them, from `GET .../owners/{pet_id}/contact`, which answers only for a pet in that report's list. The registered-pet panel keeps its own rules.
 - **Push and lock-screen text:** never message contents (`utils/push_categories.py`).
 - **The registry:** ownership is never transferred or edited here. Verifying links the report to the pet's record through the existing `verify_match`.
 
@@ -108,6 +111,7 @@ The existing `SEND_PET_MATCH_CONFIRMATION`, `OWNER_PET_MATCH_RESPONSE`, `MANUAL_
 | Method and path | Body | Who |
 | --- | --- | --- |
 | `GET /owner-verification/reports/{report_id}` | | Leader of the case, Administrator |
+| `GET /owner-verification/reports/{report_id}/owners/{pet_id}/contact` | | Same; 404 unless the pet is in that report's list |
 | `POST /owner-verification/reports/{report_id}/contact` | `pet_id`, `message` (1–2000), `client_request_id` | Assigned officer or Leader, Administrator |
 | `POST /owner-verification/requests/{id}/follow-up` | `message`, `client_request_id` | Same |
 | `POST /owner-verification/requests/{id}/unable-to-contact` | `note` (5–1000) | Same |

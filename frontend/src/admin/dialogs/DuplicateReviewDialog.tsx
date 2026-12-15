@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { ArrowLeft, CheckCircle2, Clock, Link2, ShieldCheck, XCircle } from 'lucide-react';
+import { ArrowLeft, Clock, Link2, ShieldCheck, XCircle } from 'lucide-react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Field, Textarea } from '../components/form';
+import { ComparisonLines } from '../components/ComparisonLines';
 import { Callout, FormError } from '../components/layout';
 import { useToast } from '../components/toast';
 import { ANIMAL_TYPES, CATEGORIES } from '../data/constants';
@@ -16,31 +17,6 @@ import { fromServer } from '../../live/dates';
 
 export type RelatedCandidate = Awaited<ReturnType<typeof adminApi.duplicates>>['candidates'][number];
 
-function ScoreBar({ label, value }: { label: string; value: number | null }) {
-  if (value === null) {
-    return (
-      <div className="flex items-center justify-between text-xs text-[var(--sa-ink-3,#78716c)]">
-        <span>{label}</span>
-        <span>Unavailable</span>
-      </div>
-    );
-  }
-  const pct = Math.round(value * 100);
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between text-xs">
-        <span className="font-medium text-[var(--sa-ink,#1c1917)]">{label}</span>
-        <span className="font-semibold">{pct}%</span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e7e2da]">
-        <div
-          className="h-full rounded-full bg-[#b45309]"
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-    </div>
-  );
-}
 
 export function DuplicateReviewDialog({
   c,
@@ -61,8 +37,7 @@ export function DuplicateReviewDialog({
   const [error, setError] = useState<string | null>(null);
 
   const currentRid = reportIdOf(c.id);
-  const hasComputedScores = Object.values(candidate.scores).some((v) => v !== null);
-  const overallPct = Math.round(candidate.combined_score * 100);
+  const lines = candidate.lines ?? [];
   const strong = candidate.classification === 'Strongly Related';
 
   const doDefer = async () => {
@@ -223,7 +198,6 @@ export function DuplicateReviewDialog({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--sa-line)] bg-[var(--sa-sand)] p-3">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={strong ? 'amber' : 'neutral'}>{candidate.classification}</Badge>
-          {hasComputedScores ? <span className="text-sm font-bold">Overall Similarity: {overallPct}%</span> : null}
           <Badge tone="sage" icon={ShieldCheck}>{candidate.species_status}</Badge>
           {candidate.distance_meters !== null ? (
             <span className="sa-small sa-text-2">· {candidate.location_class} (~{Math.round(candidate.distance_meters)} m apart)</span>
@@ -284,22 +258,11 @@ export function DuplicateReviewDialog({
         </div>
       </div>
 
-      <div className="rounded-lg border border-[var(--sa-line)] bg-[var(--sa-sand)]/50 p-3.5">
-        <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold"><CheckCircle2 size={14} aria-hidden="true" />Attribute Similarity Breakdown</p>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <ScoreBar label="Location (25%)" value={candidate.scores.location} />
-          <ScoreBar label="Breed (15%)" value={candidate.scores.breed} />
-          <ScoreBar label="Colour / Coat (15%)" value={candidate.scores.colour} />
-          <ScoreBar label="Description (20%)" value={candidate.scores.description} />
-          <ScoreBar label="Date (15%)" value={candidate.scores.date} />
-          <ScoreBar label="Time (10%)" value={candidate.scores.time} />
-        </div>
-        {candidate.reasons.length > 0 ? (
-          <ul className="mt-3 list-disc space-y-0.5 pl-4 text-xs text-[var(--sa-ink-2,#44403c)]">
-            {candidate.reasons.map((r) => <li key={r}>{r}</li>)}
-          </ul>
-        ) : null}
-      </div>
+      <ComparisonLines
+        lines={lines.length > 0 ? lines : candidate.reasons.map((text) => ({ kind: 'matched' as const, text }))}
+        title="How the two reports compare"
+        note="Photos are not compared. Look at them side by side above."
+      />
       {error ? <FormError message={error} /> : null}
     </Dialog>
   );

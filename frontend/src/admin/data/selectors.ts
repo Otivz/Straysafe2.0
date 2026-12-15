@@ -223,9 +223,19 @@ export function dueReferralItems(cases: Case[], now: Date): DueReferralRef[] {
   });
 }
 
-export function dashboardCounts(cases: Case[], now: Date) {
+/**
+ * Follow-ups that are overdue or due today, without the ones already listed as a due referral. A referral's follow-up date is also
+ * saved as a follow-up on the case; both are one reminder, so it is shown and counted once, as the referral.
+ */
+export function dueFollowUpItems(cases: Case[], now: Date): FollowUpRef[] {
   const endOfToday = addDays(startOfDay(now), 1).getTime();
-  const followUpsDueList = pendingFollowUps(cases).filter((x) => new Date(x.followUp.dueAt!).getTime() < endOfToday);
+  const referrals = dueReferralItems(cases, now);
+  return pendingFollowUps(cases).filter(({ case: c, followUp: f }) => new Date(f.dueAt!).getTime() < endOfToday
+    && !referrals.some((x) => x.case.id === c.id && x.referral.id === f.referralId && x.referral.followUpAt === f.dueAt));
+}
+
+export function dashboardCounts(cases: Case[], now: Date) {
+  const followUpsDueList = dueFollowUpItems(cases, now);
   const referralsDueList = dueReferralItems(cases, now);
   const overdueFollowUps = followUpsDueList.filter((x) => dueInfo(x.followUp.dueAt, now).overdue).length;
   const overdueReferrals = referralsDueList.filter((x) => x.overdue).length;

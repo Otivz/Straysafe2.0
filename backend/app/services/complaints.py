@@ -6,6 +6,7 @@ Every write is the Leader's (role 2) on a complaint of their own subdivision tha
 case's status history, which the reporter can read) gets only neutral lines: "Complaint verified", "Action is being taken under the
 subdivision's rules". Letters, the summons, the fine and the meeting are recorded for staff only (audit log and the step events).
 """
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, cast
 
@@ -26,6 +27,7 @@ from app.services import case_work as W
 from app.utils import case_policy, case_state
 from app.utils import case_vocab as V
 from app.utils import complaint_rules as R
+from app.utils import owner_matching as OM
 
 
 def _ordinal(n: int) -> str:
@@ -448,18 +450,23 @@ def person(db: Session, user: User, respondent_id: int) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------- leads
+MAX_PARTIAL_NAMES = 5
+
+
 def leads(db: Session, report: Report, skip_respondent_id: Optional[int] = None) -> Dict[str, Any]:
     """
     Where the owner may be found, from what StraySafe already holds. Leads only, never proof (docs/01-system/COMPLAINT_MANAGEMENT.md):
-      suggestion  residents and recorded households whose name or Block/Lot matches what the complainant wrote
-      registry    registered pets of the same kind whose colour (and size) fits the description; owners on the same street first
+      suggestion  residents and recorded households whose name (two words, or one with the same Block/Lot) or Block/Lot matches what the
+                  complainant wrote; a single shared name word is a "partial name", at most MAX_PARTIAL_NAMES of them
+      registry    registered pets RELATED to the report (utils/owner_matching.py, no AI, the same rules as Possible Pet Owners): same kind,
+                  a colour link or a specific breed, no conflict; owners on the same street first, then the matching group and distance
       earlier     earlier complaints at the same place about the same kind of animal, and who was confirmed responsible then
     The complainant, the leads already ruled out on this complaint and (when correcting) the current person are left out.
     """
     f = R.finding_of(db, report)
     ruled = {r.get("key") for r in ((f.ruled_out or []) if f else [])}
     sub = report.subdivision_id
-    street = R.street_of(report.landmark)
+    street = OM.street_name(report.landmark)
     complainant = report.user_id
     households = db.query(ComplaintRespondent).filter(ComplaintRespondent.subdivision_id == sub).all()
     account_respondent = {h.user_id: h for h in households if h.user_id}
@@ -480,65 +487,69 @@ def leads(db: Session, report: Report, skip_respondent_id: Optional[int] = None)
     residents = db.query(User).filter(User.subdivision_id == sub, User.role_id == 1).all()
     suggestion = []
     if report.suspected_owner_name or report.suspected_owner_address:
-        said = set(R.name_tokens(report.suspected_owner_name))
-        bl = R.block_lot(report.suspected_owner_address)
+        said = set(OM.name_tokens(report.suspected_owner_name, R._HONORIFIC))
+        bl = OM.block_lot(report.suspected_owner_address)
         people = [(u.user_id, None, u.name, u.address or "") for u in residents]
         people += [(None, h.respondent_id, h.name, h.address) for h in households if not h.user_id]
         for uid, rid, name, address in people:
             if excluded(uid, rid):
                 continue
+            shared = said & set(OM.name_tokens(name, R._HONORIFIC))
+            same_house = bool(bl and bl == OM.block_lot(address))
             why = []
-            if said & set(R.name_tokens(name)):
+            if len(shared) >= 2 or (shared and len(said) == 1 and same_house):
                 why.append("name matches")
-            if bl and bl == R.block_lot(address):
+            elif shared:
+                why.append("partial name")
+            if same_house:
                 why.append(f"lives at {bl}")
             if why:
                 suggestion.append({"key": person_key(uid, rid), "user_id": uid, "respondent_id": rid, "name": name, "address": address, "why": why})
+        # One shared name word (a common surname) can match many people: keep a few, after the stronger leads
+        partial = [x for x in suggestion if x["why"] == ["partial name"]]
+        suggestion = [x for x in suggestion if x["why"] != ["partial name"]] + partial[:MAX_PARTIAL_NAMES]
 
     registry = []
-    text = " ".join(filter(None, [report.animal_color, report.description, report.suspected_owner_details]))
-    colours = R.report_colors(report) | set(R.colours_in(text))
-    size = R.size_in(text)
-    rep_breed = R.breed_of_report(report)
-    kind = (report.animal_type or "").strip().lower()
-    if (colours or rep_breed) and kind in ("dog", "cat"):
+    facts = OM.report_facts(report)
+    if not facts.coat:      # the complainant's own words about the owner's animal ("White shih tzu")
+        facts = replace(facts, coat=OM.coat_set([], " ".join(OM.colours_next_to_animal(report.suspected_owner_details))))
+    if facts.breed == (None, False):
+        facts = replace(facts, breed=OM.canonical_breed(OM.breed_in_text(report.suspected_owner_details)))
+    kind = facts.species
+    if kind in ("dog", "cat"):
         owners = {u.user_id: u for u in residents}
         for pet in db.query(Pet).filter(Pet.owner_id.in_(list(owners) or [-1])).all():
             owner = owners.get(pet.owner_id) if pet.owner_id is not None else None
-            if owner is None or (pet.status or "").lower() in ("deceased", "merged") or (pet.pet_type or "").lower() != kind:
+            if owner is None or (pet.status or "").lower() in ("deceased", "merged"):
                 continue
             if f"pet:{pet.pet_id}" in ruled or excluded(owner.user_id, None):
                 continue
-            if not R.breeds_compatible(rep_breed, pet.breed):
-                continue
-            p_colours = R.pet_colors(pet)
-            shared = sorted(colours & p_colours)
-            breed_matched = bool(
-                rep_breed and pet.breed
-                and rep_breed.strip().lower() not in ("unknown", "n/a", "not sure", "other")
-                and pet.breed.strip().lower() not in ("unknown", "n/a", "not sure", "other")
-                and R.breeds_compatible(rep_breed, pet.breed)
-            )
-            if not shared and (not breed_matched or (colours and p_colours)):
+            pet_facts = OM.pet_facts(pet, owner)
+            result = OM.compare(facts, pet_facts)
+            if not result.show:
                 continue
             why = [pet.pet_type.lower()]
-            if breed_matched and pet.breed:
+            if result.breed == "same" and pet.breed:
                 why.append(pet.breed.strip())
-            why.extend(shared)
-            if size and pet.size_category and pet.size_category.lower() == size.lower():
-                why.append(size.lower())
-            same_street = bool(street and R.street_of(owner.address) == street)
-            if street and same_street:
+            why.extend(c for c in facts.coat if c in pet_facts.coat)
+            if facts.size and pet_facts.size == facts.size:
+                why.append(facts.size)
+            why.extend(result.differs)
+            if result.distance_m is not None and result.distance_m <= OM.SAME_AREA_METERS:
+                why.append(f"about {result.distance_m} m away")
+            same_street = bool(street and OM.street_name(owner.address) == street)
+            if same_street:
                 why.append(f"owner lives on {street.title()} St.")
             colour_display = (
                 ", ".join(pet.colors) if isinstance(getattr(pet, "colors", None), list) and pet.colors
                 else (pet.color_markings or pet.primary_color)
             )
+            key = OM.sort_key(result, lost=(pet.status or "").lower() == "lost", name=pet.pet_name or "")
             registry.append({"key": f"pet:{pet.pet_id}", "pet_id": pet.pet_id, "pet_name": pet.pet_name, "pet_type": pet.pet_type,
                              "breed": pet.breed, "colour": colour_display, "size": pet.size_category,
                              "photo_url": pet.photo_url or pet.photo_front_url, "owner_user_id": owner.user_id, "owner_name": owner.name,
-                             "owner_address": owner.address or "", "why": why, "_rank": (breed_matched, same_street, len(shared), len(why))})
-        registry.sort(key=lambda x: x["_rank"], reverse=True)
+                             "owner_address": owner.address or "", "why": why, "_rank": (key[0], not same_street, *key[1:])})
+        registry.sort(key=lambda x: x["_rank"])
         for x in registry:
             x.pop("_rank", None)
         registry = registry[:6]

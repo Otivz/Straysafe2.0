@@ -26,7 +26,7 @@ import { MatchCard } from '../components/MatchParts';
 import WatchAreas from '../components/WatchAreas';
 import { CATEGORIES } from '../data/constants';
 import { useAdminData } from '../data/context';
-import { attentionItems, dashboardCounts, dueReferralItems, isLostOrFound, isOpen, matchesToReview, mediationOf, pendingFollowUps, recentActivity, type ReasonKind } from '../data/selectors';
+import { attentionItems, dashboardCounts, dueFollowUpItems, dueReferralItems, isLostOrFound, isOpen, matchesToReview, mediationOf, pendingFollowUps, recentActivity, type ReasonKind } from '../data/selectors';
 import { MatchCompareDialog } from '../dialogs/MatchDialogs';
 import { addDays, dueInfo, fmtTime, fmtWeekday, greeting, plural, relative, sameDay } from '../../preview/lib/format';
 import { usePageTitle } from '../lib/hooks';
@@ -68,10 +68,7 @@ export default function DashboardPage() {
   const toReview = matchesToReview(state.matches);
   const attention = attentionItems(state.cases, now);
   const dueReferrals = dueReferralItems(state.cases, now);
-  const dueFollowUps = pendingFollowUps(state.cases).filter((x) => {
-    const d = dueInfo(x.followUp.dueAt, now);
-    return d.overdue || d.today;
-  });
+  const dueFollowUps = dueFollowUpItems(state.cases, now);
   const totalDueNow = counts.followUpsDue + counts.referralsDue;
   const horizon = addDays(now, 7);
   const upcoming = pendingFollowUps(state.cases).filter((x) => { const t = new Date(x.followUp.dueAt!); return t >= now && t <= horizon; }).slice(0, 7);

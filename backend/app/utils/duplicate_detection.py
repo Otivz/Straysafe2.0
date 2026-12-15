@@ -115,10 +115,7 @@ def _location_score(a: Report, b: Report) -> Tuple[Optional[float], Optional[flo
             score = min(1.0, score + 0.1)
 
         place = (a.landmark or b.landmark or "").strip()
-        if place:
-            reason = f"Location: {loc_class} near {place}, approximately {int(round(dist_m))} meters apart."
-        else:
-            reason = f"Location: {loc_class}, approximately {int(round(dist_m))} meters apart."
+        reason = f"Location: {loc_class}, approximately {int(round(dist_m))} meters apart" + (f" (landmark: {place})." if place else ".")
         return score, dist_m, loc_class, reason
 
     la, lb = _tokens(a.landmark), _tokens(b.landmark)
@@ -289,6 +286,111 @@ def _time_score(a: Report, b: Report) -> Tuple[Optional[float], Optional[str]]:
     return 0.10, None
 
 
+# Words every animal description can share: never shown as evidence on their own
+_GENERIC_WORDS = frozenset({
+    "small", "medium", "large", "long", "short", "fur", "aspin", "puspin", "puppy", "kitten",
+    "white", "black", "brown", "tan", "golden", "gray", "grey", "orange", "chest", "ear", "eye", "tail", "paw", "paws",
+})
+
+
+def _ago(minutes: int) -> str:
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    hours = round(minutes / 60, 1)
+    return f"{hours:g} hour{'s' if hours != 1 else ''}"
+
+
+def plain_lines(a: Report, b: Report, dist_m: Optional[float], loc_s: Optional[float], loc_class: str) -> List[Dict[str, str]]:
+    """
+    What the Leader reads in Related Report Review instead of score bars: one line per attribute, each one of
+    "matched", "partial", "differs" or "not_compared", in plain words. The scores themselves are unchanged.
+    """
+    out: List[Dict[str, str]] = []
+
+    def add(kind: str, text: str) -> None:
+        out.append({"kind": kind, "text": text})
+
+    # Location
+    if dist_m is not None:
+        m = int(round(dist_m))
+        both = _tokens(a.landmark) & _tokens(b.landmark)
+        extra = " and both name the same landmark" if both else ""
+        if dist_m <= 150:
+            add("matched", f"About {m} m apart{extra}")
+        elif dist_m <= 400:
+            add("partial", f"About {m} m apart{extra}")
+        else:
+            add("differs", f"About {m} m apart")
+    elif loc_s is not None and loc_class in ("Same Location", "Nearby") and _tokens(a.landmark) & _tokens(b.landmark):
+        add("matched" if loc_class == "Same Location" else "partial", "The landmarks are alike (no map pin on one report)")
+    elif loc_s is not None and a.subdivision_id and a.subdivision_id == b.subdivision_id:
+        add("not_compared", "Location: only the same subdivision is known (no map pin on one report)")
+    else:
+        add("not_compared", "Location: no map pin on one report")
+
+    # Breed
+    ba, bb = normalize_breed_strict(a.animal_breed), normalize_breed_strict(b.animal_breed)
+    if not ba or not bb:
+        add("not_compared", "Breed: not given on one report")
+    elif ba == bb:
+        add("matched", f"Same breed: {(a.animal_breed or '').strip()}")
+    else:
+        add("differs", f"Breed: {(a.animal_breed or '').strip()} vs {(b.animal_breed or '').strip()}")
+
+    # Colour
+    ca, cb = _colour_tokens(a), _colour_tokens(b)
+    if not ca or not cb:
+        add("not_compared", "Colour: not given on one report")
+    elif ca == cb:
+        add("matched", "Same colour: " + ", ".join(w for w in sorted(ca)))
+    elif ca & cb:
+        extra = sorted(ca ^ cb)
+        add("partial", "Colour: both say " + ", ".join(sorted(ca & cb)) + "; only one says " + ", ".join(extra))
+    else:
+        add("differs", "Colour: " + ", ".join(sorted(ca)) + " vs " + ", ".join(sorted(cb)))
+
+    # Description
+    ta = _tokens(f"{a.description or ''} {a.condition or ''} {a.estimated_size or ''}")
+    tb = _tokens(f"{b.description or ''} {b.condition or ''} {b.estimated_size or ''}")
+    if not ta or not tb:
+        add("not_compared", "Description: missing on one report")
+    else:
+        specific = sorted((ta & tb & _DISTINCTIVE_WORDS) - _GENERIC_WORDS)
+        common = sorted((ta & tb) & _GENERIC_WORDS)
+        if specific:
+            add("matched", "Both descriptions mention " + ", ".join(specific[:4]))
+        elif common:
+            add("not_compared", "Description: only common words alike (" + ", ".join(common[:3]) + ")")
+        else:
+            add("not_compared", "Description: nothing specific in common")
+
+    # Date and time seen
+    ta_t, tb_t = _incident_time(a), _incident_time(b)
+    if not ta_t or not tb_t:
+        add("not_compared", "Date: not known on one report")
+    else:
+        days = abs((ta_t.date() - tb_t.date()).days)
+        if days == 0:
+            add("matched", "Seen on the same day")
+        elif days <= 3:
+            add("matched", f"Seen {days} day{'s' if days != 1 else ''} apart")
+        elif days <= 7:
+            add("partial", f"Seen {days} days apart")
+        else:
+            add("differs", f"Seen {days} days apart")
+        diff = abs((ta_t.hour * 60 + ta_t.minute) - (tb_t.hour * 60 + tb_t.minute))
+        diff = min(diff, 1440 - diff)
+        if diff <= 120:
+            add("matched", f"Seen at about the same time of day ({_ago(diff)} apart)")
+        elif diff <= 240:
+            add("partial", f"Seen at a different time of day ({_ago(diff)} apart)")
+        else:
+            add("differs", f"Seen at a different time of day ({_ago(diff)} apart)")
+
+    order = {"matched": 0, "partial": 1, "differs": 2, "not_compared": 3}
+    return sorted(out, key=lambda x: order[x["kind"]])
+
+
 def classify_score(score: float, insufficient_data: bool = False) -> str:
     if insufficient_data:
         return "Insufficient Information"
@@ -388,6 +490,7 @@ def score_pair(
         "location_class": loc_class,
         "scores": {k: (round(v, 3) if v is not None else None) for k, v in raw_scores.items()},
         "reasons": reasons,
+        "lines": plain_lines(a, b, dist_m, loc_s, loc_class),
     }
 
 
@@ -467,6 +570,7 @@ def find_duplicate_candidates(
             "distance_meters": scored["distance_meters"],
             "scores": scored["scores"],
             "reasons": scored["reasons"],
+            "lines": scored["lines"],
         })
 
     results.sort(key=lambda x: x["combined_score"], reverse=True)

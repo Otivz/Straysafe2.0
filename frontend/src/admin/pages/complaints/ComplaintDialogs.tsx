@@ -268,6 +268,8 @@ function ResponsibleDialog(p: Props & { correcting: boolean }) {
           {leads?.earlier.length ? <div><p className="sa-cm-leads__kind">Earlier complaints at this place</p>{leads.earlier.map((x) => leadRow(x.key, personValue(x.user_id, x.respondent_id), x.name, first(x.name),
             <><b>{x.name}</b> was confirmed responsible in {x.report_ids.map(p.refOf).join(', ')}</>, x.why, <span className="sa-cm-lead__pic" aria-hidden="true"><FolderOpen size={18} /></span>))}</div> : null}
           {leads && leads.ruled_out.length ? <p className="sa-small sa-text-3">Already ruled out: {leads.ruled_out.map((r) => r.label).join(', ')}</p> : null}
+          {/* Only pets related to the report are looked up (2026-11-26, backend utils/owner_matching.py): say so when none fits */}
+          {leads && !leads.registry.length ? <p className="sa-small sa-text-3">No registered pet fits this report's description.</p> : null}
           {leads ? <p className="sa-small sa-text-2">{nLeads ? 'Check each lead where it happens. If none fits:' : 'No leads in your records.'} watch at the time it usually happens, ask the guardhouse or look at CCTV, ask the neighbours, or see where the animal goes home.</p> : null}
         </div>
       </FieldGroup>
