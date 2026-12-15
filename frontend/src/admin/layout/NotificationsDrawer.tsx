@@ -10,7 +10,7 @@ import { Segmented } from '../components/form';
 import { NOTIFICATION_ICON } from '../components/icons';
 import { useToast } from '../components/toast';
 import { useAdminData } from '../data/context';
-import { dueReferralItems, pendingFollowUps } from '../data/selectors';
+import { dueFollowUpItems, dueReferralItems } from '../data/selectors';
 import { cx } from '../../preview/lib/cx';
 import { errorMessage } from '../../preview/lib/errors';
 import { dueInfo, relative } from '../../preview/lib/format';
@@ -28,10 +28,7 @@ export function NotificationsDrawer({ onClose }: { onClose: () => void }) {
   const unread = all.filter((n) => !n.read);
   const list = filter === 'unread' ? unread : all;
   const dueReferrals = dueReferralItems(state.cases, now);
-  const dueFollowUps = pendingFollowUps(state.cases).filter((x) => {
-    const d = dueInfo(x.followUp.dueAt, now);
-    return d.overdue || d.today;
-  });
+  const dueFollowUps = dueFollowUpItems(state.cases, now);
   const hasDueAlerts = dueReferrals.length > 0 || dueFollowUps.length > 0;
 
   const open = (id: string, caseId?: string, read?: boolean, to?: string) => {

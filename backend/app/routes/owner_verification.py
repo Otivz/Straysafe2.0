@@ -2,6 +2,8 @@
 Possible Pet Owner Verification (docs/01-system/POSSIBLE_OWNER_VERIFICATION.md), for the Subdivision Leader of the case (or the Administrator):
 
     GET  /owner-verification/reports/{report_id}                 the Possible Pet Owners section: candidates, what matched, status, history
+                                                                 (no phone or email: see the next line)
+    GET  /owner-verification/reports/{report_id}/owners/{pet_id}/contact   one listed owner's phone and email, when the Leader opens them
     POST /owner-verification/reports/{report_id}/contact         {"pet_id", "message", "client_request_id"}  Contact Possible Owner
     POST /owner-verification/requests/{request_id}/follow-up     {"message", "client_request_id"}  another message while no answer came
     POST /owner-verification/requests/{request_id}/unable-to-contact  {"note"}  the owner could not be reached (decides nothing)
@@ -63,6 +65,13 @@ def _result(db: Session, report_id: int, user: User, request_id: int) -> Dict[st
 def possible_owners(report_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Dict[str, Any]:
     _staff(user)
     return OV.possible_owners(db, report_id, user)
+
+
+@router.get("/reports/{report_id}/owners/{pet_id}/contact")
+def possible_owner_contact(report_id: int, pet_id: int, db: Session = Depends(get_db),
+                           user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    _staff(user)
+    return OV.owner_contact(db, report_id, pet_id, user)
 
 
 @router.post("/reports/{report_id}/contact", status_code=201)

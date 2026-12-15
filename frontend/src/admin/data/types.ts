@@ -114,6 +114,8 @@ export interface FollowUp {
   createdBy: string;
   completedAt?: string;
   completionNote?: string;
+  /** Set when the server saved this reminder for a referral's follow-up date. */
+  referralId?: string;
 }
 
 export type ContactMethod = 'in_person' | 'phone' | 'email' | 'message' | 'letter' | 'other';

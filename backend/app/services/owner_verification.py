@@ -34,7 +34,9 @@ from app.services import case_lifecycle as L
 from app.services import case_messaging as CM
 from app.utils import case_state
 from app.utils import case_vocab as V
+from app.utils import owner_matching as OM
 from app.utils import pet_match_confirmation as OF
+from app.utils.owner_matching import street_name as _street_name
 
 PET_OWNER = CM.PET_OWNER
 MAX_BODY = CM.MAX_BODY
@@ -402,7 +404,7 @@ def _extract_breeds(raw_breed: Optional[str]) -> tuple:
     # Also split on commas/slashes in case a custom breed name was entered
     if not breeds:
         parts = [p.strip() for p in re.split(r"[,/|;]+", low_full) if p.strip()]
-        colour_words = set(MS._COLOUR_FAMILIES.keys()) | set(_COAT_PATTERNS.keys()) | {"mix", "mixed", "cross", "breed", "unknown", "none", "n/a"}
+        colour_words = set(_TRUE_COLOUR_FAMILIES) | set(_COAT_PATTERNS) | {"mix", "mixed", "cross", "breed", "unknown", "none", "n/a"}
         for part in parts:
             part_no_parens = re.sub(r"\([^)]*\)", " ", part)
             tokens = [t for t in re.split(r"[^a-z0-9]+", part_no_parens) if t and t not in colour_words]
@@ -420,25 +422,7 @@ def _extract_breeds(raw_breed: Optional[str]) -> tuple:
     return breeds, display
 
 
-_STREET_SUFFIX = r"(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|extension|ext)"
-_GENERIC_PLACE_WORDS = {"block", "blk", "lot", "phase", "purok", "sitio", "the", "corner", "near", "main"}
-
-
-def _street_name(address: str) -> Optional[str]:
-    """
-    The street name in an address, without its suffix: "Block 13 Lot 7, Molave Street" -> "molave"; "Blk 2, San Jose St." -> "san jose".
-    Up to three words before the suffix; numbers and words such as "block" or "lot" end the name.
-    """
-    import re
-    low = re.sub(r"[^a-z0-9\s.-]+", " ", (address or "").lower())
-    m = re.search(rf"((?:[a-z][a-z-]*\s+){{0,2}}[a-z][a-z-]*)\s+{_STREET_SUFFIX}\b\.?", low)
-    if not m:
-        return None
-    words = m.group(1).split()
-    while words and words[0] in _GENERIC_PLACE_WORDS:
-        words = words[1:]
-    name = " ".join(words)
-    return name if len(name) >= 3 else None
+# _street_name ("Blk 2, San Jose St." -> "san jose") now lives in utils/owner_matching.py (street_name), shared with the complaint leads.
 
 
 def _mentions_street(text: str, street: str) -> bool:
@@ -676,17 +660,18 @@ def _score_pet_candidate(report: Report, pet: Pet, owner: Optional[User]) -> Dic
 
     # Check temperament / behavior words
     friendly_words = ("friendly", "affectionate", "sweet", "gentle", "tame", "social", "docile", "approached", "rubbing")
-    if any(w in rep_desc_text for w in friendly_words):
-        if pet_temp_low == "friendly" or "friendly" in pet_desc_text:
+    # Whole words only, and never after "no" / "not" / "hindi" (utils/owner_matching.has_feature)
+    if any(OM.has_feature(rep_desc_text, w) for w in friendly_words):
+        if pet_temp_low == "friendly" or OM.has_feature(pet_desc_text, "friendly"):
             desc_points += 35
             desc_matches.append("friendly temperament")
-        elif pet_temp_low in ("affectionate", "gentle", "calm", "playful", "sweet", "social", "docile") or any(w in pet_desc_text for w in friendly_words):
+        elif pet_temp_low in ("affectionate", "gentle", "calm", "playful", "sweet", "social", "docile") or any(OM.has_feature(pet_desc_text, w) for w in friendly_words):
             desc_points += 20
             desc_matches.append(f"{pet_temp_low or 'sociable'} temperament")
 
     shy_words = ("shy", "timid", "scared", "frightened", "skittish")
-    if any(w in rep_desc_text for w in shy_words):
-        if pet_temp_low in ("shy", "timid", "calm") or any(w in pet_desc_text for w in shy_words):
+    if any(OM.has_feature(rep_desc_text, w) for w in shy_words):
+        if pet_temp_low in ("shy", "timid", "calm") or any(OM.has_feature(pet_desc_text, w) for w in shy_words):
             desc_points += 30
             desc_matches.append("shy/cautious temperament")
 
@@ -694,6 +679,7 @@ def _score_pet_candidate(report: Report, pet: Pet, owner: Optional[User]) -> Dic
     marking_keywords = [
         ("tabby", "tabby coat markings"),
         ("stripe", "striped markings"),
+        ("striped", "striped markings"),
         ("mackerel", "mackerel tabby stripes"),
         ("ring", "tail ring markings"),
         ("white paw", "white paws"),
@@ -713,7 +699,7 @@ def _score_pet_candidate(report: Report, pet: Pet, owner: Optional[User]) -> Dic
         ("bell", "collar bell"),
     ]
     for kw, kw_label in marking_keywords:
-        if kw in rep_desc_text and kw in pet_desc_text:
+        if OM.has_feature(rep_desc_text, kw) and OM.has_feature(pet_desc_text, kw):
             desc_points += 15
             if kw_label not in desc_matches:
                 desc_matches.append(kw_label)
@@ -890,44 +876,20 @@ def _score_pet_candidate(report: Report, pet: Pet, owner: Optional[User]) -> Dic
     }
 
 
-def _matching(
-    m: Optional[ReportMatch],
-    report: Optional[Report] = None,
-    pet: Optional[Pet] = None,
-    owner: Optional[User] = None,
-) -> Optional[Dict[str, Any]]:
-    """The matcher's result for this pet: pre-stored ReportMatch evidence when present, or live accuracy-based multi-criteria scoring."""
-    if m is not None:
-        ev = m.ai_evidence if isinstance(m.ai_evidence, dict) else {}
-        if ev.get("engine") == "manual":
-            return {"method": "manual", "label": "Staff-identified match", "score": None, "classification": None, "classification_label": None,
-                    "coverage": None, "attributes": [], "reasons": ["Staff-identified candidate."], "explanation": None}
-        analysis = ev.get("multi_attribute") if isinstance(ev.get("multi_attribute"), dict) else None
-        if analysis:
-            attrs = analysis.get("attributes") or {}
-            rows = []
-            reasons: List[str] = []
-            if m.ai_explanation:
-                reasons.append(m.ai_explanation)
-            for key in ("visual", "location", "breed", "coat", "description", "other"):
-                a = attrs.get(key) if isinstance(attrs, dict) else None
-                if not isinstance(a, dict):
-                    continue
-                rows.append({"key": key, "label": a.get("label") or key.title(), "score": a.get("score"), "available": bool(a.get("available")),
-                             "explanation": a.get("explanation")})
-                if a.get("available") and a.get("explanation") and a.get("explanation") not in reasons:
-                    reasons.append(str(a.get("explanation")))
-            return {"method": "multi_attribute", "label": "Pet Registry matching", "score": analysis.get("score"),
-                    "classification": analysis.get("classification"), "classification_label": analysis.get("classification_label"),
-                    "coverage": analysis.get("coverage"), "attributes": rows, "reasons": reasons, "explanation": m.ai_explanation}
-        if m.similarity_score:
-            reasons = [m.ai_explanation] if m.ai_explanation else []
-            return {"method": "registry", "label": "Pet Registry matching", "score": m.similarity_score,
-                    "classification": None, "classification_label": None, "coverage": None, "attributes": [],
-                    "reasons": reasons, "explanation": m.ai_explanation}
-    if report is not None and pet is not None:
-        return _score_pet_candidate(report, pet, owner)
-    return None
+def _matching(m: Optional[ReportMatch], report: Report, pet: Pet, owner: Optional[User]) -> Dict[str, Any]:
+    """
+    The matching block of one candidate. No AI here (2026-11-26): the matcher's stored result is never shown, because its score and
+    explanation can include a Gemini photo comparison. Every pet is scored the same way from the recorded details
+    (_score_pet_candidate); a staff-identified match shows no score.
+    """
+    if _is_manual(m):
+        return {"method": "manual", "label": "Staff-identified match", "score": None, "classification": None, "classification_label": None,
+                "coverage": None, "attributes": [], "reasons": ["Staff-identified candidate."], "explanation": None}
+    return _score_pet_candidate(report, pet, owner)
+
+
+def _is_manual(m: Optional[ReportMatch]) -> bool:
+    return bool(m is not None and isinstance(m.ai_evidence, dict) and m.ai_evidence.get("engine") == "manual")
 
 
 def _pet_colour(pet: Pet) -> Optional[str]:
@@ -1000,6 +962,10 @@ def possible_owners(db: Session, report_id: int, viewer: User) -> Dict[str, Any]
     """
     from app.utils.matching_scope import pet_in_scope
     report = L.case_for_staff(db, report_id, viewer)
+    if _is_lost(report):
+        # A lost-pet report names its own owner: there is nobody to verify (docs/01-system/POSSIBLE_OWNER_VERIFICATION.md, "Reports")
+        return {"applicable": False, "reason": "A lost-pet report names its own owner.", "can_contact": False, "blocked_reason": None,
+                "template": None, "animal": None, "candidates": [], "empty_reason": None}
     blocked = _report_block(db, report)
     if not blocked and viewer.role_id == 2 and report.assigned_leader_id and report.assigned_leader_id != viewer.user_id:
         blocked = "This case is being handled by another officer. Only the assigned case officer can contact a possible owner."
@@ -1041,6 +1007,9 @@ def possible_owners(db: Session, report_id: int, viewer: User) -> Dict[str, Any]
 
     pets = {p.pet_id: p for p in db.query(Pet).options(joinedload(Pet.owner)).filter(Pet.pet_id.in_(pet_ids)).all()} if pet_ids else {}
     signals = _owner_signals(db, report, list(pets.keys()))
+    # Only pets RELATED to what the report says are listed (utils/owner_matching.py, no AI): a pet linked to the report, added by staff
+    # or already contacted always is; any other pet needs a real link (colour, a specific breed, its QR tag) and no conflict
+    report_facts = OM.report_facts(report)
 
     out: List[Dict[str, Any]] = []
     for pid in pet_ids:
@@ -1064,6 +1033,16 @@ def possible_owners(db: Session, report_id: int, viewer: User) -> Dict[str, Any]
         if status == IDENTIFIED and report.pet_id == pet.pet_id and case_state.ownership_of(report) == "confirmed":
             status = VERIFIED
         match = by_pet_match.get(pid)
+        signal = signals.get(pid, {})
+        result = OM.compare(report_facts, OM.pet_facts(pet, owner),
+                            pinned=_is_manual(match) or report.pet_id == pid or latest is not None
+                            or (match is not None and match.status == "CONFIRMED_MATCH"),
+                            tag_found=signal.get("tag_found_at") is not None)
+        if not result.show:
+            continue
+        matching = _apply_signals(_matching(match, report, pet, owner), pet, report, signal) or {}
+        matching.update({"group": result.group, "matched": list(result.matched), "differs": list(result.differs),
+                         "lines": _link_lines(report, pet, match, latest, signal) + [{"kind": k, "text": t} for k, t in result.lines]})
         owner_sub = getattr(owner, "subdivision", None)
         active = latest is not None and latest.status == OF.AWAITING
         can_new = not blocked and (latest is None or latest.status in OF.ENDED_WITHOUT_ANSWER) and pet.owner_id == owner.user_id and status != VERIFIED
@@ -1072,8 +1051,9 @@ def possible_owners(db: Session, report_id: int, viewer: User) -> Dict[str, Any]
             "resident": {
                 "user_id": owner.user_id,
                 "name": owner.name,
-                "phone": owner.phone,
-                "email": owner.email,
+                # Phone and email are never sent for the whole list (2026-11-26): owner_contact() gives them for ONE owner the Leader opens
+                "phone": None,
+                "email": None,
                 "address": owner.address or pet.registered_address,
                 "subdivision": getattr(owner_sub, "subdivision_name", None),
             },
@@ -1081,7 +1061,8 @@ def possible_owners(db: Session, report_id: int, viewer: User) -> Dict[str, Any]
                     "colour": _pet_colour(pet), "size": pet.size_category, "markings": pet.distinctive_markings, "photo_url": _pet_photo(pet),
                     "status": pet.status},
             "registered_address": pet.registered_address,
-            "matching": _apply_signals(_matching(match, report=report, pet=pet, owner=owner), pet, report, signals.get(pid, {})),
+            "matching": matching,
+            "_sort": OM.sort_key(result, lost=(pet.status or "").lower() == "lost", name=pet.pet_name or ""),
             "status": status, "status_label": STATUS_LABELS[status],
             "request": _request_view(db, latest, viewer) if latest is not None else None,
             "earlier_requests": [_request_view(db, r, viewer) for r in reqs[1:]],
@@ -1095,27 +1076,54 @@ def possible_owners(db: Session, report_id: int, viewer: User) -> Dict[str, Any]
             },
         })
     order = {OWNER_CONFIRMED: 0, AWAITING: 1, IDENTIFIED: 2, UNABLE: 3, VERIFIED: 4, NOT_CONFIRMED: 5}
-    out.sort(
-        key=lambda c: (
-            order.get(c["status"], 9),
-            0 if ((c["matching"] or {}).get("signals") or {}).get("tag_found_at") else 1,     # a QR tag "found" message first
-            -(((c["matching"] or {}).get("score")) if (c["matching"] or {}).get("score") is not None else -1),
-            -(((c["matching"] or {}).get("breed_score")) if (c["matching"] or {}).get("breed_score") is not None else -1),
-            -(((c["matching"] or {}).get("coat_score")) if (c["matching"] or {}).get("coat_score") is not None else -1),
-            -(((c["matching"] or {}).get("description_score")) if (c["matching"] or {}).get("description_score") is not None else -1),
-            -(((c["matching"] or {}).get("location_score")) if (c["matching"] or {}).get("location_score") is not None else -1),
-            (c["pet"]["name"] or "").lower(),
-        )
-    )
-    top_score = max((((c.get("matching") or {}).get("score") or 0) for c in out), default=0)
+    # Requests first (by status), then the matching groups: direct link, colour and breed, colour nearby, colour, breed only
+    out.sort(key=lambda c: (order.get(c["status"], 9), c["_sort"]))
     for idx, cand_item in enumerate(out, start=1):
+        cand_item.pop("_sort")
         cand_item["rank"] = idx
-        c_score = (cand_item.get("matching") or {}).get("score") or 0
-        cand_item["is_top_match"] = bool(idx == 1 and c_score > 0 and c_score >= top_score)
+        cand_item["is_top_match"] = bool(idx == 1 and cand_item["matching"].get("group", 9) <= 2)
+    empty_reason = None
+    if not out:
+        known = (report.animal_type or "").strip().lower() in ("dog", "cat")
+        empty_reason = ("No registered pet fits this report. Add the colour or breed to search again." if known
+                        else "Set the animal type to Dog or Cat to search for registered pets.")
     return {
         "applicable": True, "reason": None, "can_contact": blocked is None, "blocked_reason": blocked,
-        "template": message_template(report), "animal": animal_summary(report), "candidates": out,
+        "template": message_template(report), "animal": animal_summary(report), "candidates": out, "empty_reason": empty_reason,
     }
+
+
+def _link_lines(report: Report, pet: Pet, match: Optional[ReportMatch], latest: Optional[PetMatchConfirmationRequest],
+                sig: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Why a pet is listed besides its details: a direct link, staff, an earlier contact, a Lost status or a QR tag message."""
+    out: List[str] = []
+    if report.pet_id == pet.pet_id:
+        out.append("This report is linked to this pet")
+    if _is_manual(match):
+        out.append("Added to this case by staff")
+    elif match is not None and match.status == "CONFIRMED_MATCH":
+        out.append("Confirmed by the Leader")
+    if latest is not None:
+        out.append("The owner was already contacted about this report")
+    if (pet.status or "").lower() == "lost" and report.pet_id != pet.pet_id:
+        since = sig.get("lost_since")
+        out.append("The owner marked this pet Lost" + (f" on {since.strftime('%d %b %Y')}" if since else ""))
+    if sig.get("tag_found_at") is not None:
+        out.append(f"Its QR tag was scanned and a found message sent on {sig['tag_found_at'].strftime('%d %b %Y, %I:%M %p')}")
+    return [{"kind": "matched", "text": t} for t in out]
+
+
+def owner_contact(db: Session, report_id: int, pet_id: int, viewer: User) -> Dict[str, Any]:
+    """
+    The phone and email of ONE possible owner, when the Leader opens them. Only for a pet in this report's Possible Pet Owners list as the
+    viewer sees it (same access and data-scope checks, same "related to the report" rules); anything else is 404.
+    """
+    listing = possible_owners(db, report_id, viewer)
+    cand = next((c for c in listing["candidates"] if c["pet_id"] == pet_id), None)
+    owner = db.get(User, cand["resident"]["user_id"]) if cand is not None and cand["resident"].get("user_id") else None
+    if owner is None:
+        raise HTTPException(status_code=404, detail="This pet is not a possible owner for this report.")
+    return {"pet_id": pet_id, "user_id": owner.user_id, "phone": owner.phone, "email": owner.email}
 
 
 # ------------------------------------------------------------------------------------------------------- contact
@@ -1256,8 +1264,8 @@ def contact(db: Session, report_id: int, pet_id: int, actor: User, message: str,
     # The match came first: put "identified" (when the matcher found the pet) ahead of "requested"
     identified = {"kind": "identified", "status": None, "at": (match.created_at or _now()).isoformat(timespec="seconds"),
                   "by": None, "by_name": None, "match_id": match.match_id,
-                  "note": (f"{(_matching(match) or {}).get('label', 'Pet Registry matching')}"
-                           + (f": {match.similarity_score}%" if match.similarity_score else ""))}
+                  # No percentage: the matcher's stored score can include an AI photo comparison
+                  "note": "Staff-identified match" if _is_manual(match) else "Pet Registry matching"}
     req.events = [identified] + list(req.events or [])
     if not db.query(AuditLog.log_id).filter(AuditLog.action == "POSSIBLE_OWNER_IDENTIFIED", AuditLog.target_table == "report_matches",
                                             AuditLog.target_id == match.match_id).first():

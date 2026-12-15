@@ -1,12 +1,12 @@
 # STRAY-SAFE 2.0 — Data Flow Diagrams (Level 0 & Divided Level 1 Modules 1.0–5.0)
 
-Balanced **Gane & Sarson Mermaid.js Data Flow Diagrams** for the system **as it works today (updated 2026-11-24)**. **Diagram 1 (Level 0)** is the context diagram `Resident ↔ STRAYSAFE ↔ Subdivision Leader`, plus the `Visitor` who scans a pet's QR tag. **DFD Level 1** is divided into **5 standalone module diagrams** (`Modules 1.0–5.0`, Diagrams 2–6) with **short, specific data flow labels**, and every Level 0 flow is balanced against Diagrams 2–6 (section 7).
+Balanced **Gane & Sarson Mermaid.js Data Flow Diagrams** for the system **as it works today (updated 2026-11-24)**. **Diagram 1** is the context diagram `Resident ↔ STRAYSAFE ↔ Subdivision Leader`, plus the `Visitor` who scans a pet's QR tag. **DFD Level 0** shows the five modules `1.0–5.0` connected to each other, with every entity, data store and data flow. **DFD Level 1** is divided into **5 standalone module diagrams** (`Modules 1.0–5.0`, Diagrams 2–6) with **short, specific data flow labels**, and every context flow is balanced against Level 0 and Diagrams 2–6 (section 9).
 
-> **Scope notes (kept from earlier decisions):** AI features, the heatmap and the Barangay as an entity are **not drawn** (removed on 2026-11-19, and the Barangay is contacted outside the system). The Administrator is not drawn: the system has no administrator role. **Data store `D5` is not used** (the numbering skips from `D4` to `D6`); the stores are listed in section 2.
+> **Scope notes (kept from earlier decisions):** AI features, the heatmap and the Barangay as an entity are **not drawn** (removed on 2026-11-19, and the Barangay is contacted outside the system). The Administrator is not drawn: the system has no administrator role. **Data store `D5` is not used** (the numbering skips from `D4` to `D6`); the stores are listed in section 3.
 
 ---
 
-## 1. Diagram 1 — DFD Level 0 (Context Diagram)
+## 1. Diagram 1 — Context Diagram
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 40, 'rankSpacing': 160}}}%%
@@ -19,22 +19,32 @@ flowchart LR
     P0["0.0 STRAYSAFE"]:::process
     SL["Subdivision Leader"]:::entity
 
-    RES -->|"Login, OTP, Activation<br/>Pet Profile<br/>Report, Media, GPS Pin<br/>Sighting Notice<br/>Claim Proof, Chat<br/>Owner Answers, Acknowledgement"| P0
+    RES -->|"Login, OTP, Activation<br/>Pet Profile, Collar Request<br/>Report, Media, GPS Pin<br/>Sighting Notice<br/>Claim Proof, Chat<br/>Owner Answers, Acknowledgement"| P0
 
-    P0 -->|"Session Token, Reference ID<br/>Notices, Sightings, Push Alerts<br/>Case Timeline, Chat<br/>QR Tag Messages<br/>Warning Letter, Claim Verdict<br/>Out-of-Area Notice"| RES
+    P0 -->|"Session Token, Reference ID<br/>Notices, Sightings, Push Alerts<br/>Case Timeline, Chat<br/>QR Tag Messages<br/>Warning Letter, Claim Verdict<br/>Pet Record & QR Tag, Pickup Notice<br/>Out-of-Area Notice"| RES
 
     VIS -->|"QR Tag Scan<br/>Found Message, Photo, Place"| P0
 
     P0 -->|"Pet Scan Page<br/>Message Receipt"| VIS
 
-    SL -->|"Leader Login, Policies<br/>Resident List, Approvals<br/>Filed Report<br/>Notice Moderation<br/>Assessments, Links, Priority<br/>Actions, Warnings, Referrals<br/>Claim Verdicts, Alert Schedule<br/>Closures, Queries"| P0
+    SL -->|"Leader Login, Policies<br/>Resident List, Approvals<br/>Filed Report<br/>Notice Moderation<br/>Assessments, Links, Priority<br/>Actions, Warnings, Referrals<br/>Claim Verdicts, Alert Schedule<br/>Collar Status Update<br/>Closures, Queries"| P0
 
-    P0 -->|"Leader Session, Directory<br/>Reports, Photos, Out-of-Area Notice<br/>Match Leads, Owner Answers<br/>QR Tag Messages<br/>Compliance, Claims, Referrals<br/>Dashboard, Analytics, Case History"| SL
+    P0 -->|"Leader Session, Directory<br/>Reports, Photos, Out-of-Area Notice<br/>Match Leads, Owner Answers<br/>QR Tag Messages<br/>Collar Requests<br/>Compliance, Claims, Referrals<br/>Dashboard, Analytics, Case History"| SL
 ```
 
 ---
 
-## 2. Data stores
+## 2. DFD Level 0 (Modules 1.0–5.0)
+
+All five modules are connected from top to bottom: each one passes its result to the next, and they share the data stores. Every entity and data store flow of Diagrams 2–6 is shown. An entity or data store drawn more than once is the same one, repeated so that no line crosses another (marked in its corner).
+
+![DFD Level 0, modules 1.0 to 5.0](docs/01-system/dfd/DFD_LEVEL_0.png)
+
+For printing on two pages: [modules 1.0–3.0](docs/01-system/dfd/DFD_LEVEL_0_PAGE_1.png) · [modules 4.0–5.0](docs/01-system/dfd/DFD_LEVEL_0_PAGE_2.png) · [vector copy (SVG)](docs/01-system/dfd/DFD_LEVEL_0.svg)
+
+---
+
+## 3. Data stores
 
 | Store | Label | What it holds today |
 | :--- | :--- | :--- |
@@ -51,7 +61,7 @@ flowchart LR
 
 ---
 
-## 3. Diagram 2 — DFD Level 1 (Module 1.0: Accounts, Resident Records, Pets & QR Tags)
+## 4. Diagram 2 — DFD Level 1 (Module 1.0: Accounts, Resident Records, Pets & QR Tags)
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 40, 'rankSpacing': 160}}}%%
@@ -64,6 +74,7 @@ flowchart LR
         direction TB
         D1["D1 | Users & Authentication"]:::store
         D2["D2 | Pet Registry & QR Tags"]:::store
+        D6["D6 | Case Interventions & Messaging"]:::store
         D9["D9 | Alerts & Notifications"]:::store
         D10["D10 | Subdivision & Policy Config"]:::store
         D11["D11 | Audit Logs"]:::store
@@ -87,6 +98,9 @@ flowchart LR
     style PROCESSES fill:transparent,stroke:transparent
     style ENTITIES fill:transparent,stroke:transparent
 
+    X2["2.0 Reporting, Notices & Sightings"]:::process
+    P1_3 -->|"Verified Resident & Pet Record"| X2
+
     %% 1.1 Register & Activate Resident
     RES -->|"Login, OTP, Activation"| P1_1
     P1_1 -->|"Session Token"| RES
@@ -106,10 +120,18 @@ flowchart LR
 
     %% 1.3 Manage Pet Profile & QR Tag
     RES -->|"Pet Profile"| P1_3
-    P1_3 -->|"Notices"| RES
+    P1_3 -->|"Pet Record & QR Tag"| RES
+    D1 -->|"Owner Account"| P1_3
     D2 -->|"Saved Pet & Tag Token"| P1_3
     P1_3 -->|"Pet Profile & Permanent QR Tag"| D2
     P1_3 -->|"Pet Registry Log"| D11
+    RES -->|"Collar Request"| P1_3
+    P1_3 -->|"Collar Requests"| SL
+    SL -->|"Collar Status Update"| P1_3
+    P1_3 -->|"Pickup Notice"| RES
+    P1_3 -->|"Collar Request Record"| D2
+    P1_3 -->|"Pickup Message"| D6
+    P1_3 -->|"Collar Request Alert"| D9
 
     %% 1.4 Manage Resident Records & Policies
     SL -->|"Resident List, Approvals"| P1_4
@@ -125,7 +147,7 @@ flowchart LR
 
 ---
 
-## 4. Diagram 3 — DFD Level 1 (Module 2.0: Reporting, Geofence, Notices, Sightings & QR Tag Messages)
+## 5. Diagram 3 — DFD Level 1 (Module 2.0: Reporting, Geofence, Notices, Sightings & QR Tag Messages)
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 40, 'rankSpacing': 160}}}%%
@@ -164,6 +186,11 @@ flowchart LR
     style DATA_STORES fill:transparent,stroke:transparent
     style PROCESSES fill:transparent,stroke:transparent
     style ENTITIES fill:transparent,stroke:transparent
+
+    X1["1.0 Accounts, Records, Pets & QR Tags"]:::process
+    X3["3.0 Assessment, Leads & Priority"]:::process
+    X1 -->|"Verified Resident & Pet Record"| P2_1
+    P2_2 -->|"Submitted Report, Photos & Validated Pin"| X3
 
     %% 2.1 Submit Report & GPS Pin
     RES -->|"Report, Media, GPS Pin"| P2_1
@@ -224,7 +251,7 @@ flowchart LR
 
 ---
 
-## 5. Diagram 4 — DFD Level 1 (Module 3.0: Assessment, Match Leads & Priority)
+## 6. Diagram 4 — DFD Level 1 (Module 3.0: Assessment, Match Leads & Priority)
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 40, 'rankSpacing': 160}}}%%
@@ -260,6 +287,11 @@ flowchart LR
     style PROCESSES fill:transparent,stroke:transparent
     style ENTITIES fill:transparent,stroke:transparent
 
+    X2["2.0 Reporting, Notices & Sightings"]:::process
+    X4["4.0 Interventions, Claims & Referrals"]:::process
+    X2 -->|"Submitted Report, Photos & Validated Pin"| P3_1
+    P3_3 -->|"Assessed, Linked & Prioritized Case"| X4
+
     %% 3.1 Assess Urgency & Ownership
     SL -->|"Assessments"| P3_1
     P3_1 -->|"Reports & Photos"| SL
@@ -291,7 +323,7 @@ flowchart LR
 
 ---
 
-## 6. Diagram 5 — DFD Level 1 (Module 4.0: Interventions, Enforcement, Claims & Referrals)
+## 7. Diagram 5 — DFD Level 1 (Module 4.0: Interventions, Enforcement, Claims & Referrals)
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 40, 'rankSpacing': 160}}}%%
@@ -329,6 +361,11 @@ flowchart LR
     style DATA_STORES fill:transparent,stroke:transparent
     style PROCESSES fill:transparent,stroke:transparent
     style ENTITIES fill:transparent,stroke:transparent
+
+    X3["3.0 Assessment, Leads & Priority"]:::process
+    X5["5.0 Closure, Analytics & History"]:::process
+    X3 -->|"Assessed, Linked & Prioritized Case"| P4_1
+    P4_1 -->|"Actions, Warning, Referral & Claim Outcomes"| X5
 
     %% 4.1 Log Actions & Chat
     RES -->|"Chat"| P4_1
@@ -377,7 +414,7 @@ flowchart LR
 
 ---
 
-## 7. Diagram 6 — DFD Level 1 (Module 5.0: Closure, Dashboard, Analytics & Case History)
+## 8. Diagram 6 — DFD Level 1 (Module 5.0: Closure, Dashboard, Analytics & Case History)
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 40, 'rankSpacing': 160}}}%%
@@ -415,6 +452,9 @@ flowchart LR
     style PROCESSES fill:transparent,stroke:transparent
     style ENTITIES fill:transparent,stroke:transparent
 
+    X4["4.0 Interventions, Claims & Referrals"]:::process
+    X4 -->|"Actions, Warning, Referral & Claim Outcomes"| P5_1
+
     %% 5.1 Record Closure Dispositions
     SL -->|"Closures"| P5_1
     P5_1 -->|"Case Timeline & Push Alerts"| RES
@@ -451,20 +491,20 @@ flowchart LR
 
 ---
 
-## 8. Level 0 ↔ Diagrams 2–6 Balancing Check
+## 9. Context ↔ Diagrams 2–6 Balancing Check
 
-| Level 0 Flow | Exact Level 0 Labels | Covered In |
+| Context Flow | Exact Context Labels | Covered In |
 | :--- | :--- | :--- |
-| **`Resident` → `STRAYSAFE`** | `Login, OTP, Activation`, `Pet Profile`, `Report`, `Media`, `GPS Pin`, `Sighting Notice`, `Claim Proof`, `Chat`, `Owner Answers`, `Acknowledgement` | **Diagram 2** (`1.1`, `1.3`) · **Diagram 3** (`2.1`, `2.3`, `2.4`, `2.6`) · **Diagram 4** (`3.2`) · **Diagram 5** (`4.1`, `4.2`, `4.4`) |
-| **`STRAYSAFE` → `Resident`** | `Session Token`, `Reference ID`, `Notices`, `Sightings`, `Push Alerts`, `Case Timeline`, `Chat`, `QR Tag Messages`, `Warning Letter`, `Claim Verdict`, `Out-of-Area Notice` | **Diagram 2** (`1.1`, `1.3`) · **Diagram 3** (`2.1`, `2.2`, `2.3`, `2.4`, `2.6`) · **Diagram 4** (`3.2`) · **Diagram 5** (`4.1`, `4.2`, `4.4`) · **Diagram 6** (`5.1`) |
+| **`Resident` → `STRAYSAFE`** | `Login, OTP, Activation`, `Pet Profile`, `Collar Request`, `Report`, `Media`, `GPS Pin`, `Sighting Notice`, `Claim Proof`, `Chat`, `Owner Answers`, `Acknowledgement` | **Diagram 2** (`1.1`, `1.3`) · **Diagram 3** (`2.1`, `2.3`, `2.4`, `2.6`) · **Diagram 4** (`3.2`) · **Diagram 5** (`4.1`, `4.2`, `4.4`) |
+| **`STRAYSAFE` → `Resident`** | `Session Token`, `Reference ID`, `Notices`, `Sightings`, `Push Alerts`, `Case Timeline`, `Chat`, `QR Tag Messages`, `Warning Letter`, `Claim Verdict`, `Pet Record & QR Tag`, `Pickup Notice`, `Out-of-Area Notice` | **Diagram 2** (`1.1`, `1.3`) · **Diagram 3** (`2.1`, `2.2`, `2.3`, `2.4`, `2.6`) · **Diagram 4** (`3.2`) · **Diagram 5** (`4.1`, `4.2`, `4.4`) · **Diagram 6** (`5.1`) |
 | **`Visitor` → `STRAYSAFE`** | `QR Tag Scan`, `Found Message`, `Photo`, `Place` | **Diagram 3** (`2.5`) |
 | **`STRAYSAFE` → `Visitor`** | `Pet Scan Page`, `Message Receipt` | **Diagram 3** (`2.5`) |
-| **`Subdivision Leader` → `STRAYSAFE`** | `Leader Login`, `Policies`, `Resident List`, `Approvals`, `Filed Report`, `Notice Moderation`, `Assessments`, `Links`, `Priority`, `Actions`, `Warnings`, `Referrals`, `Claim Verdicts`, `Alert Schedule`, `Closures`, `Queries` | **Diagram 2** (`1.2`, `1.4`) · **Diagram 3** (`2.1`, `2.3`) · **Diagram 4** (`3.1`, `3.2`, `3.3`) · **Diagram 5** (`4.1`, `4.2`, `4.3`, `4.4`) · **Diagram 6** (`5.1`, `5.2`, `5.3`) |
-| **`STRAYSAFE` → `Subdivision Leader`** | `Leader Session`, `Directory`, `Reports`, `Photos`, `Out-of-Area Notice`, `Match Leads`, `Owner Answers`, `QR Tag Messages`, `Compliance`, `Claims`, `Referrals`, `Dashboard`, `Analytics`, `Case History` | **Diagram 2** (`1.2`, `1.4`) · **Diagram 3** (`2.1`, `2.2`, `2.3`, `2.5`, `2.6`) · **Diagram 4** (`3.1`, `3.2`, `3.3`) · **Diagram 5** (`4.1`, `4.2`, `4.3`, `4.4`) · **Diagram 6** (`5.1`, `5.2`, `5.3`) |
+| **`Subdivision Leader` → `STRAYSAFE`** | `Leader Login`, `Policies`, `Resident List`, `Approvals`, `Filed Report`, `Notice Moderation`, `Assessments`, `Links`, `Priority`, `Actions`, `Warnings`, `Referrals`, `Claim Verdicts`, `Alert Schedule`, `Collar Status Update`, `Closures`, `Queries` | **Diagram 2** (`1.2`, `1.4`) · **Diagram 3** (`2.1`, `2.3`) · **Diagram 4** (`3.1`, `3.2`, `3.3`) · **Diagram 5** (`4.1`, `4.2`, `4.3`, `4.4`) · **Diagram 6** (`5.1`, `5.2`, `5.3`) |
+| **`STRAYSAFE` → `Subdivision Leader`** | `Leader Session`, `Directory`, `Reports`, `Photos`, `Out-of-Area Notice`, `Match Leads`, `Owner Answers`, `QR Tag Messages`, `Collar Requests`, `Compliance`, `Claims`, `Referrals`, `Dashboard`, `Analytics`, `Case History` | **Diagram 2** (`1.2`, `1.4`) · **Diagram 3** (`2.1`, `2.2`, `2.3`, `2.5`, `2.6`) · **Diagram 4** (`3.1`, `3.2`, `3.3`) · **Diagram 5** (`4.1`, `4.2`, `4.3`, `4.4`) · **Diagram 6** (`5.1`, `5.2`, `5.3`) |
 
 ---
 
-## 9. What changed on 2026-11-24
+## 10. What changed
 
 | Change | Why |
 | :--- | :--- |
@@ -480,3 +520,13 @@ flowchart LR
 | `5.1` closing a case | Closing ends the open follow-ups, makes the case conversation read-only and stops the case's active alerts, while referrals, warnings and claims are kept as history. `D6` and `D9` now have flows back from `5.1` |
 | `5.2` | Now the Dashboard as well as Analytics |
 | `5.3` is `Show Case History`, and the Leader receives `Case History` instead of `Audits` | The audit-log endpoint is limited to an administrator role, which the system does not have. The Leader reads each case's History tab, which is built from the case timeline and the audit entries |
+
+**2026-11-28 revision** ("all processes should be connected; show all data in Level 0 and make it readable"):
+
+| Change | Why |
+| :--- | :--- |
+| New **DFD Level 0** with modules `1.0–5.0` (section 2) | Only the context diagram and the Level 1 modules existed. The new diagram shows how the modules connect, with all entity and data store flows |
+| Flows between modules (`1.0 → 2.0 → 3.0 → 4.0 → 5.0`), also drawn in Diagrams 2–6 | Every process is connected, and the levels stay balanced |
+| QR collar request flows added to `1.3` | The system has this request (resident asks, Leader accepts, marks ready and completed), and it was missing |
+| `1.3` now returns `Pet Record & QR Tag` (was `Notices`) and reads the owner account from `D1` | The label now says what the resident receives, and `1.3` is connected to the account data |
+

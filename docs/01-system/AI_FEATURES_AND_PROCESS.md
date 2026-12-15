@@ -83,6 +83,7 @@ flowchart TD
 
 ### 4.5 Possible duplicate reports (two reports about the same animal)
 - **How:** a weighted comparison of the pair: location, breed, colour, description, date and time (`duplicate_detection.py`). The kind of animal must be compatible.
+- **What the Leader sees (since 2026-11-26):** in Related Report Review, plain lines grouped as **Matched**, **Partly matches**, **Differs** and **Not compared** (`plain_lines`), instead of a percentage bar per attribute and an overall percentage. Words every animal can share (such as "small") are not shown as evidence. The score and which reports are suggested are unchanged.
 - **Suggested only if:** the score is at least 65 and the photo verdict isn't "NOT A MATCH" or "LOW CONFIDENCE".
 - **Then:** the Leader sees "similar reports detected" on the case and chooses to **link**, **merge**, or say **not a duplicate**. Nothing is merged automatically ([REPORT_RESOLUTION_LINKING_AND_MERGING.md](REPORT_RESOLUTION_LINKING_AND_MERGING.md)).
 
