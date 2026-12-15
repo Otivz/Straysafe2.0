@@ -6,6 +6,7 @@
  */
 export const ADMIN_LIVE_BASE = '';
 export const RESIDENT_LIVE_BASE = '/resident-app';
+export const SYSTEM_ADMIN_LIVE_BASE = '/system-admin';
 
 /** Role ids the backend uses (users.role_id). */
 export const ROLE_RESIDENT = 1;

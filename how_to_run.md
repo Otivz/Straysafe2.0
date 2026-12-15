@@ -147,7 +147,7 @@ The compiled Android APK already bundles all frontend assets inside the app; it 
 2. Connect your account authtoken once (copy it from the ngrok dashboard, **Your Authtoken**; keep it private, never paste it in chats or files):
 
    ```powershell
-   ngrok config add-authtoken <YOUR_NGROK_AUTHTOKEN>
+   ngrok config add-authtoken 3MdfVLUIed2YJY9AKn3eWOA5x3i_3wZdHjsz9N3MZZ8rPCbJT
    ```
 3. **Check the version.** Free accounts need **ngrok 3.30.0 or newer** (an older agent fails with `ERR_NGROK_121 ... agent version is too old`):
 

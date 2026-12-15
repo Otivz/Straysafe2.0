@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import axios from 'axios'
 import 'leaflet/dist/leaflet.css'
 import './index.css'
-import { ADMIN_LIVE_BASE, RESIDENT_LIVE_BASE } from './live/config'
+import { ADMIN_LIVE_BASE, RESIDENT_LIVE_BASE, SYSTEM_ADMIN_LIVE_BASE } from './live/config'
 import { Redirect } from './live/Redirect'
 import { API_BASE_URL } from './utils/api'
 import './utils/geolocationDefaults'   // every location request gets a time limit (never "locating…" forever)
@@ -26,6 +26,8 @@ axios.interceptors.request.use((config) => {
       return config;
     }
 
+    const sysAdminRaw =
+      localStorage.getItem('sysadmin_user') || sessionStorage.getItem('sysadmin_user');
     const adminRaw =
       localStorage.getItem('admin_user') || sessionStorage.getItem('admin_user');
     const staffRaw =
@@ -33,7 +35,7 @@ axios.interceptors.request.use((config) => {
     const residentRaw =
       localStorage.getItem('resident_user') || sessionStorage.getItem('resident_user');
 
-    const raw = adminRaw || staffRaw || residentRaw;
+    const raw = sysAdminRaw || adminRaw || staffRaw || residentRaw;
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed?.user_id) {
@@ -56,6 +58,7 @@ axios.interceptors.request.use((config) => {
 const ANDROID_BUILD = import.meta.env.MODE === 'android' || import.meta.env.MODE === 'android-debug'
 
 const AdminLiveRoot = ANDROID_BUILD ? null : lazy(() => import('./admin/AdminLiveRoot'))
+const SystemAdminLiveRoot = ANDROID_BUILD ? null : lazy(() => import('./system-admin/SystemAdminLiveRoot'))
 // eslint-disable-next-line react-refresh/only-export-components -- the entry file: nothing hot-reloads from here
 const ResidentLiveRoot = lazy(() => import('./resident/ResidentLiveRoot'))
 // The public page a phone opens from a pet's QR tag (/t/<token>): no sign-in, outside both interfaces' guards.
@@ -89,6 +92,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/subd-messages" element={<Navigate to="/" replace />} />
           </>
         )}
+        {SystemAdminLiveRoot ? <Route path={`${SYSTEM_ADMIN_LIVE_BASE}/*`} element={<Suspense fallback={null}><SystemAdminLiveRoot /></Suspense>} /> : null}
         {AdminLiveRoot ? <Route path={`${ADMIN_LIVE_BASE}/*`} element={<Suspense fallback={null}><AdminLiveRoot /></Suspense>} /> : null}
         <Route path="*" element={<Navigate to={RESIDENT_LIVE_BASE} replace />} />
       </Routes>
